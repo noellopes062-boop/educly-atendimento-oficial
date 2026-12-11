@@ -4,9 +4,10 @@ import { normalizeText as norm, sleep } from '../shared/utils';
 /**
  * Leitura do cartão do cliente (aside.m-cliente → CustomerCard.tsx).
  *
- * O cartão é nativo do PVendas (o iframe do n8n saiu em 01/10/2026). O único botão que o robô aperta é "Enviar link
- * de cancelamento" (sendCancelLink): ele manda o e-mail oficial com o link e pode pular para o próximo ticket, então o
- * robô nunca escreve nada depois dele. "Enviar link de acesso" o robô não aperta.
+ * O cartão é nativo do PVendas (o iframe do n8n saiu em 01/10/2026). Os únicos botões que o robô aperta são
+ * "Enviar link de cancelamento" (sendCancelLink) e "Enviar link de acesso" (sendAccessLink): ambos disparam o e-mail
+ * oficial do PVendas (e o ticket já recebe a resposta oficial), então o robô nunca escreve nada depois deles.
+ * Botões destrutivos (Cancelar agora, Cancelar fim do período, Reembolsar) nunca são tocados.
  */
 
 const clean = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
@@ -135,6 +136,11 @@ export function readPanel(doc: ParentNode = document): PanelData {
   data.chargingCount = charging ? Number(charging[1]) : 0;
   data.inheritedEmail = /e-mail da compra herdado/.test(text);
   data.cancelLinkSent = /ja enviado/.test(norm(cancelLinkButton(card)?.textContent));
+  const accessBtn = accessLinkButton(card);
+  data.accessLinkSent = /ja enviado/.test(norm(accessBtn?.textContent));
+  data.hasAccessLinkButton = Boolean(
+    accessBtn && !accessBtn.disabled && accessBtn.getAttribute('aria-disabled') !== 'true' && !data.accessLinkSent,
+  );
   return data;
 }
 
@@ -161,6 +167,17 @@ function cancelLinkButton(root: ParentNode): HTMLButtonElement | null {
   return (
     Array.from(scope.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
       norm(b.querySelector('span')?.textContent).startsWith('enviar link de cancelamento'),
+    ) ?? null
+  );
+}
+
+/** "Enviar link de acesso" ou "Enviar link de acesso (já enviado antes)"; nunca o "copiar" nem botões destrutivos. */
+function accessLinkButton(root: ParentNode): HTMLButtonElement | null {
+  const scope = root instanceof Element && root.matches('.cartao-cliente') ? root : root.querySelector('aside.m-cliente .cartao-cliente');
+  if (!scope) return null;
+  return (
+    Array.from(scope.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      norm(b.querySelector('span')?.textContent).startsWith('enviar link de acesso'),
     ) ?? null
   );
 }
@@ -219,6 +236,52 @@ export async function sendCancelLink(
       await sleep(150);
     }
     return { ok: false, error: 'a aba não passou e o botão não mudou: conferir no ticket se o link saiu' };
+  } finally {
+    delete root.dataset.educlyAutoconfirm;
+  }
+}
+
+/* ---------- "Enviar link de acesso" ---------- */
+
+/**
+ * Aperta "Enviar link de acesso". No PVendas, o app manda o e-mail de acesso (magic link) ao e-mail da compra e o
+ * ticket recebe automaticamente a resposta oficial com as instruções (/LA).
+ * Mesmas travas rígidas do link de cancelamento: confere stillSame(), não clica se já foi enviado ou desabilitado,
+ * aprova confirm() / diálogo só neste clique e nunca clica duas vezes.
+ */
+export async function sendAccessLink(
+  opts: { stillSame: () => boolean; email: string; doc?: Document; timeoutMs?: number },
+): Promise<CancelLinkResult> {
+  const doc = opts.doc ?? document;
+  const button = accessLinkButton(doc);
+  if (!button) return { ok: false, error: 'botão "Enviar link de acesso" não encontrado no cartão' };
+  if (/ja enviado/.test(norm(button.textContent))) return { ok: false, error: 'o botão já diz que o link de acesso foi enviado antes' };
+  if (button.disabled || button.getAttribute('aria-disabled') === 'true') return { ok: false, error: 'o botão "Enviar link de acesso" está desabilitado' };
+  if (!opts.stillSame()) return { ok: false, error: 'o ticket mudou antes do clique: nada foi enviado' };
+  const email = opts.email.toLowerCase();
+  const beforeMsgs = doc.querySelectorAll('.m-msg').length;
+  const succeeded = (): boolean =>
+    ticketEmail(doc) !== email ||
+    !button.isConnected ||
+    /ja enviado|\benviado\b/.test(norm(button.textContent)) ||
+    doc.querySelectorAll('.m-msg').length > beforeMsgs;
+
+  const root = doc.documentElement;
+  delete root.dataset.educlyConfirmed;
+  root.dataset.educlyAutoconfirm = '1';
+  try {
+    button.click();
+    const deadline = Date.now() + (opts.timeoutMs ?? 8000);
+    while (Date.now() < deadline) {
+      if (root.dataset.educlyConfirmed || succeeded()) return { ok: true };
+      const confirm = confirmButton(doc, button);
+      if (confirm) {
+        confirm.click();
+        return { ok: true };
+      }
+      await sleep(150);
+    }
+    return { ok: false, error: 'o botão de acesso não confirmou o envio: conferir no ticket se o link saiu' };
   } finally {
     delete root.dataset.educlyAutoconfirm;
   }

@@ -1,5 +1,6 @@
 import { sanitizeUrl, STEP_LABEL } from '../shared/diagnostics';
 import {
+  accessLinkSentRecently,
   acquireQueueLock,
   bumpStats,
   cancelLinkSentRecently,
@@ -14,6 +15,7 @@ import {
   markRowHandled,
   patchSettings,
   providerConfig,
+  recordAccessLink,
   recordCancelLink,
   releaseQueueLock,
   setDraft,
@@ -29,7 +31,7 @@ import { installClock, startClockInterval, withBackgroundKeepAlive } from './clo
 import { findComposer, insertReply, sendReplySafely } from './composer';
 import { CONVERSATION_SELECTOR } from './extractor';
 import { mountOverlay } from './overlay';
-import { readPanel, sendCancelLink } from './panel';
+import { readPanel, sendAccessLink, sendCancelLink } from './panel';
 import { listPendingRows, loadMoreRows, readRow, ROW_SELECTOR, waitForTicket, type RowInfo } from './queue';
 import { identityOf, readScreen } from './reader';
 
@@ -116,9 +118,13 @@ function reportStep(step: BotStep, detail: string, opts: ReportOptions = {}): vo
   });
 }
 
-/** Lê a tela e anota se o robô já mandou o link de cancelamento a este e-mail. */
+/** Lê a tela e anota se o robô já mandou o link de cancelamento ou de acesso a este e-mail. */
 async function withCancelLinkState(snapshot: ConversationSnapshot, ttlDays?: number): Promise<ConversationSnapshot> {
-  return { ...snapshot, cancelLinkSent: await cancelLinkSentRecently(snapshot.ticket.email, Date.now(), ttlDays) };
+  const [cancelLinkSent, accessLinkSent] = await Promise.all([
+    cancelLinkSentRecently(snapshot.ticket.email, Date.now(), ttlDays),
+    accessLinkSentRecently(snapshot.ticket.email),
+  ]);
+  return { ...snapshot, cancelLinkSent, accessLinkSent };
 }
 
 /**
@@ -369,6 +375,28 @@ async function processRowLocked(row: RowInfo): Promise<Outcome> {
   );
   if (decision.blocked) {
     return close(reply.case_id === 'IGNORAR' ? 'ignore' : 'left', `${reply.case_id}: ${decision.reasons.join(' • ')}`, reply.response || undefined);
+  }
+
+  if (reply.case_id === 'LA') {
+    if (!sendsAlone(await getSettings())) {
+      reportStep('sending', 'Modo Teste: simulado LA — clicaria em "Enviar link de acesso" (não clicado)', { client, subject, forceLog: true });
+      return close('would_send', 'LA: clicaria em "Enviar link de acesso" no cartão (magic link + resposta oficial)', reply.response);
+    }
+    if (!sameScreen(key)()) {
+      reportStep('sending', 'Ticket mudou antes do clique no link de acesso — tentando novamente', { level: 'warn', client, subject, forceLog: true });
+      return 'retry';
+    }
+    reportStep('sending', 'Clicando em "Enviar link de acesso" no cartão (/LA)', { client, subject, forceLog: true });
+    await markProcessed(key); // antes do clique: se algo falhar no meio, não clica de novo
+    const sent = await sendAccessLink({ stillSame: sameScreen(key), email: snapshot.ticket.email });
+    if (!sent.ok) {
+      reportStep('error', `Falha no link de acesso: ${sent.error}`, { level: 'error', client, subject, forceLog: true });
+      return close('error', `Link de acesso (/LA): ${sent.error}`);
+    }
+    await recordAccessLink(snapshot.ticket.email);
+    await setLastError('');
+    reportStep('sending', 'Link de acesso (/LA) enviado pelo botão do cartão', { client, subject, forceLog: true });
+    return close('sent', 'LA: link de acesso enviado pelo botão do cartão (magic link + resposta oficial)', reply.response);
   }
 
   const withLink = tri.cancelLink === 'send' ? ' + link de cancelamento pelo botão' : '';
@@ -746,6 +774,14 @@ function main(): void {
     async onApprove(draft, text) {
       assertSame(draft);
       await markProcessed(draft.key); // antes do clique: se algo falhar no meio, não reenvia
+      if (draft.reply.case_id === 'LA') {
+        const email = readScreen()?.ticket.email ?? '';
+        const sent = await sendAccessLink({ stillSame: sameScreen(draft.key), email });
+        if (!sent.ok) throw new Error(`Link de acesso: ${sent.error}`);
+        await recordAccessLink(email);
+        await setDraft({ ...draft, state: 'sent' });
+        return;
+      }
       await sendReplySafely(text, { stillSame: sameScreen(draft.key), thinkMs: 400 });
       await setDraft({ ...draft, state: 'sent' });
     },

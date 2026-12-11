@@ -1,14 +1,10 @@
-import { normalizeLang } from '../shared/triage';
+import { isNonBlockingTicketTag, normalizeLang } from '../shared/triage';
 import type { OtherTicket, TicketInfo } from '../shared/types';
 import { parsePtDateTime } from './extractor';
 
 /** Cabeçalho do ticket aberto e lista de outros tickets do cliente (EmailDetail.tsx / OutrosTicketsDoCliente.tsx). */
 
 const clean = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim();
-
-/** Etiquetas de rotina; qualquer outra pede pessoa. */
-const ROUTINE_TAG_RE =
-  /^(ticket (aberto|fechado)|(primeiro|segundo|terceiro|quarto|quinto|sexto|s[eé]timo|oitavo|nono|d[eé]cimo|\d+º) ticket|\d+ e-mails? novos?|formul[aá]rio)$/i;
 
 export function readTicket(doc: ParentNode = document): TicketInfo | null {
   const root = doc.querySelector('.m-ticket');
@@ -30,7 +26,7 @@ export function readTicket(doc: ParentNode = document): TicketInfo | null {
     purchaseEmail: clean(purchase?.value).toLowerCase(),
     closed: Boolean(root.querySelector('.m-encerrado')) || tags.some((t) => /^ticket fechado$/i.test(t)),
     botScheduled: Boolean(root.querySelector('.au-bot-agendado')),
-    specialTags: tags.filter((t) => !ROUTINE_TAG_RE.test(t)),
+    specialTags: tags.filter((t) => !isNonBlockingTicketTag(t)),
     canReplyByEmail: Boolean(root.querySelector('.m-compor-campo textarea')) && !/@sem-email\.invalid$/.test(email),
     missingAttachments: warning,
     rawView: Boolean(root.querySelector('.m-msg[data-bruto]')),

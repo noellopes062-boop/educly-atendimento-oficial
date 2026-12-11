@@ -18,6 +18,8 @@ export const KEYS = {
   stats: 'queueStats',
   /** E-mail → quando o robô clicou em "Enviar link de cancelamento". */
   cancelLinks: 'cancelLinksSent',
+  /** E-mail → quando o robô clicou em "Enviar link de acesso". */
+  accessLinks: 'accessLinksSent',
   /** Etapa atual ao vivo para feedback visual na tela e no Popup. */
   liveState: 'botLiveState',
   /** Trilha detalhada de diagnóstico de cada etapa. */
@@ -49,8 +51,11 @@ const MAX_LEFT_FOR_HUMAN = 400;
 const MAX_DIAG_LOG = 150;
 const MODES: readonly BotMode[] = ['auto_queue', 'manual_approval', 'simulate'];
 const DAY_MS = 24 * 3_600_000;
+const HOUR_MS = 3_600_000;
 /** O link de cancelamento vale 7 dias por padrão: dentro disso, não se manda outro. */
 const cancelLinkTtlMs = (days: number = DEFAULT_VARS.cancelLinkDays): number => Math.max(1, days) * DAY_MS;
+/** O link de acesso vale 24 horas para evitar reenvio repetido no mesmo dia. */
+const accessLinkTtlMs = (hours: number = 24): number => Math.max(1, hours) * HOUR_MS;
 /** Campos de versões antigas que não existem mais. */
 const LEGACY_FIELDS = ['autoSendUnlocked', 'minSecondsBetweenSends', 'maxSendsPerHour'] as const;
 
@@ -184,6 +189,26 @@ export function recordCancelLink(email: string, at: number = Date.now(), ttlDays
     const fresh = Object.fromEntries(Object.entries(sent).filter(([, t]) => at - t < ttl));
     fresh[email.toLowerCase()] = at;
     await chrome.storage.local.set({ [KEYS.cancelLinks]: fresh });
+  });
+}
+
+/* ---------- link de acesso ---------- */
+
+/** O robô já mandou o link de acesso a este e-mail dentro da janela (padrão 24h). */
+export async function accessLinkSentRecently(email: string, now: number = Date.now(), ttlHours: number = 24): Promise<boolean> {
+  if (!email) return false;
+  const sent = await read<Record<string, number>>(KEYS.accessLinks, {});
+  const at = sent[email.toLowerCase()];
+  return typeof at === 'number' && now - at < accessLinkTtlMs(ttlHours);
+}
+
+export function recordAccessLink(email: string, at: number = Date.now(), ttlHours: number = 24): Promise<void> {
+  return serialized(async () => {
+    const ttl = accessLinkTtlMs(ttlHours);
+    const sent = await read<Record<string, number>>(KEYS.accessLinks, {});
+    const fresh = Object.fromEntries(Object.entries(sent).filter(([, t]) => at - t < ttl));
+    fresh[email.toLowerCase()] = at;
+    await chrome.storage.local.set({ [KEYS.accessLinks]: fresh });
   });
 }
 

@@ -142,6 +142,7 @@ export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQ
   const allowsExp = options.includes('EXP');
   const allowsTech = options.includes('RESET_CACHE') || options.includes('SCREENSHOT');
   const allowsPde = options.includes('PDE');
+  const allowsLa = options.includes('LA');
   const personYesParts: string[] = [
     'it is angry, threatens or accuses',
     'insists on something already asked',
@@ -155,6 +156,7 @@ export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQ
   if (allowsExp) notes.push('merely saying they do not recognize or do not remember a charge does NOT require a person when EXP is offered');
   if (allowsTech) notes.push('reporting a loading, cache, login or lesson screen issue does NOT require a person when RESET_CACHE or SCREENSHOT is offered');
   if (allowsPde) notes.push('saying they bought or were charged under another email without threats or anger does NOT require a person when PDE is offered');
+  if (allowsLa) notes.push('saying they did not receive the access email/password or asking to resend login access does NOT require a person when LA is offered');
   const personYes = `${personYesParts.join('; ')}${notes.length ? ` (${notes.join('; ')})` : ''}`;
   const personNo =
     'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, asking what a charge is or saying they do not recognize a charge without threats or anger, a simple question about the product or about how to pay or enter, a platform/loading/lesson issue when RESET_CACHE or SCREENSHOT is offered, or a plain request to cancel, for a refund or for information';
@@ -185,11 +187,13 @@ export function reviewQuestions(caseId?: CaseId): Record<string, JevQuestion> {
   const isTech = caseId === 'RESET_CACHE' || caseId === 'SCREENSHOT';
   const isPde = caseId === 'PDE';
   const isInactive = caseId === 'INACTIVE_ACCOUNT';
+  const isLa = caseId === 'LA';
   const extraGuidance = [
     isExp && 'For EXP, explaining the verified account payments and how the monthly subscription works is the approved reply when a customer asks about or does not recognize a charge.',
     isTech && 'For RESET_CACHE or SCREENSHOT, guiding cache reset or asking for a screenshot is the approved first step when a customer reports a technical, loading, login or lesson issue.',
     isPde && 'For PDE, asking for the purchase lookup details is the approved first step when no purchase is found under this email.',
     isInactive && 'For INACTIVE_ACCOUNT, explaining that the subscription is canceled/inactive is the approved reply when an ex-subscriber asks about access.',
+    isLa && 'For LA, resending the EDUCLY access email/magic link is the approved action when an active customer says they did not receive their login email/password or asks to resend access.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -201,7 +205,9 @@ export function reviewQuestions(caseId?: CaseId): Record<string, JevQuestion> {
         ? 'the customer threatens, accuses of fraud, or already provided receipt/email details that a person must look up'
         : isInactive
           ? 'the customer threatens, accuses of fraud, asks for a refund, or needs a manual account action'
-          : 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do';
+          : isLa
+            ? 'the customer threatens, accuses of fraud, asks to change email, reports a payment issue, or asks for a refund/cancellation (resending access is already handled by draft_reply)'
+            : 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do';
   return {
     verdict: {
       type: 'choice',

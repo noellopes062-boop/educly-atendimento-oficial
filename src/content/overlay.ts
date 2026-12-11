@@ -137,6 +137,16 @@ export function mountOverlay(handlers: OverlayHandlers): void {
       box.append(warn);
     }
 
+    if (reply.case_id === 'LA' && !draft.blocked) {
+      box.append(
+        el(
+          'div',
+          'warn',
+          'Ação no cartão: ao aprovar, o robô clica em "Enviar link de acesso" no cartão (o PVendas envia o magic link e a resposta oficial).',
+        ),
+      );
+    }
+
     const textarea = el('textarea');
     textarea.value = reply.response;
     box.append(textarea);
@@ -159,7 +169,7 @@ export function mountOverlay(handlers: OverlayHandlers): void {
     };
 
     if (!draft.blocked) {
-      const approve = el('button', 'primary', 'Aprovar e enviar');
+      const approve = el('button', 'primary', reply.case_id === 'LA' ? 'Enviar link de acesso' : 'Aprovar e enviar');
       run(approve, () => handlers.onApprove(draft, textarea.value));
       row.append(approve);
     }

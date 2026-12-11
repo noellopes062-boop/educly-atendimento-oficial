@@ -65,6 +65,7 @@ export const CASE_IDS = [
   'COUNTRY', // funciona no meu país
   'INFO', // outra dúvida sobre o produto (texto da IA, só com fatos; não existe com o Jev)
   'ACCESS', // comprou e não sabe entrar/começar
+  'LA', // reenviar link de acesso pelo botão do cartão (/LA)
   'RESET_CACHE', // erro técnico de acesso/carregamento: limpar cache + entrar (/resetcache)
   'SCREENSHOT', // pedir print do problema na plataforma/aula (/pt)
   'INACTIVE_ACCOUNT', // conta cancelada/inativa ao tentar acessar
@@ -112,6 +113,7 @@ export const CASE_GUIDE: Record<CaseId, string> = {
   COUNTRY: 'pergunta se funciona no país dele ou de onde é.',
   INFO: 'outra pergunta clara sobre o produto que se responde por completo com os FATOS OFICIAIS (o que é, duração, idiomas, dispositivos, certificado, sem aulas ao vivo, funciona em qual país...).',
   ACCESS: 'comprou e pergunta como entrar/começar/onde estão as aulas, ou avisa que já pagou e espera o acesso. NÃO use se ele relata um erro específico, tela travada, e-mail errado ou conteúdo que não aparece.',
+  LA: 'comprou, tem assinatura ativa e diz que não recebeu o e-mail/link de acesso, perdeu o acesso ou pede reenvio de senha/link (aciona o botão "Enviar link de acesso" no cartão).',
   RESET_CACHE: 'comprou (conta ativa) e relata problema técnico de acesso, tela branca, erro ao carregar, login travado ou link que não abre: orienta limpar cache e entrar novamente (/resetcache).',
   SCREENSHOT: 'comprou (conta ativa) e relata bug em aula, botão que não funciona ou problema visual na plataforma sem enviar print: pede captura de tela (/pt).',
   INACTIVE_ACCOUNT: 'a assinatura já está cancelada/inativa e o cliente tenta acessar a plataforma ou pergunta por que perdeu o acesso.',
@@ -158,7 +160,8 @@ export const CASE_EN: Record<CaseId, string> = {
   PRICE: 'the customer, who has not bought, asks how much it costs; not when they say they already paid or have no money',
   COUNTRY: 'the customer asks whether it works in their country',
   INFO: 'another clear question about the product',
-  ACCESS: 'the customer bought and asks how to enter, log in, start or find the lessons, or says they paid and is waiting for access; not when they report a specific error, a wrong email, or content that does not appear',
+  ACCESS: 'the customer bought and asks generally where/how to log in or start using the platform (not asking to resend a missing access email/password when LA is available); not when they report a specific error, a wrong email, or content that does not appear',
+  LA: 'the customer has an active purchase and says they did not receive the access email, password or login link, lost their login link, or asks to resend access to enter the platform; not when they report a technical bug/white screen (use RESET_CACHE) or ask general product questions',
   RESET_CACHE: 'the customer has an active account and reports a technical loading/access error (white screen, page will not load, login loop, link will not open); we tell them to reset cache and sign in again',
   SCREENSHOT: 'the customer has an active account and reports a bug in a lesson, missing button, or visual problem inside the platform without sending a screenshot; we ask for a screenshot of the issue',
   INACTIVE_ACCOUNT: 'the customer subscription is already canceled/inactive and they try to log in or ask why they no longer have access to the platform',
@@ -187,6 +190,7 @@ export const CASE_EN: Record<CaseId, string> = {
 /** Casos que usam dados da conta. */
 export const ACCOUNT_CASES: readonly CaseId[] = [
   'ACCESS',
+  'LA',
   'RESET_CACHE',
   'SCREENSHOT',
   'INACTIVE_ACCOUNT',
@@ -848,6 +852,7 @@ export function renderCase(
   const extra = s.ticket.email ? { EMAIL: s.ticket.email } : undefined;
 
   if (id === 'PAY' && !vars.startLinks[lang]?.trim()) return null;
+  if (id === 'LA' && s.panel.accountEmail !== s.ticket.email) return null;
 
   const fixed = fixedText(id, lang);
   if (fixed) {

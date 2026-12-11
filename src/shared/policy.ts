@@ -222,6 +222,17 @@ export function evaluate(reply: BotReply, s: ConversationSnapshot, opts: PolicyO
   }
 
   const status = computeFacts(s.panel, now, vars.guaranteeDays).status;
+  if (caseId === 'LA') {
+    if (s.panel.state !== 'loaded' || s.panel.accountEmail !== s.ticket.email) {
+      reasons.push('Link de acesso (/LA) exige conta localizada no mesmo e-mail do ticket');
+    }
+    if (status !== 'active' && status !== 'scheduled') {
+      reasons.push('Link de acesso (/LA) só pode ser enviado para assinatura ativa ou agendada');
+    }
+    if (!s.panel.hasAccessLinkButton || s.panel.accessLinkSent || s.accessLinkSent) {
+      reasons.push('Botão "Enviar link de acesso" indisponível ou já enviado recentemente');
+    }
+  }
   if (CANCEL_CONFIRM_RE.test(text) && status !== 'cancelled' && status !== 'scheduled') {
     reasons.push('A resposta diz que está cancelada e a conta não mostra isso');
   }

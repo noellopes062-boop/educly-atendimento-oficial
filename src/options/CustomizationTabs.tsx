@@ -41,6 +41,7 @@ const CASE_SHORT_LABEL: Record<CaseId, string> = {
   COUNTRY: 'Funciona no meu país',
   INFO: 'Dúvida livre (LLM)',
   ACCESS: 'Como acessar / entrar',
+  LA: 'Reenviar link de acesso (/LA · botão do cartão)',
   RESET_CACHE: 'Limpar cache (/resetcache)',
   SCREENSHOT: 'Pedir print do erro (/pt)',
   INACTIVE_ACCOUNT: 'Conta cancelada / inativa',

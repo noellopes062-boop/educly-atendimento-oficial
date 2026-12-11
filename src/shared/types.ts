@@ -106,6 +106,10 @@ export interface PanelData {
   unpaidCheckouts: boolean;
   /** O botão diz "Enviar link de cancelamento (já enviado antes)". */
   cancelLinkSent?: boolean;
+  /** O botão diz "Enviar link de acesso (já enviado antes)". */
+  accessLinkSent?: boolean;
+  /** O botão "Enviar link de acesso" existe no cartão e está habilitado para clique. */
+  hasAccessLinkButton?: boolean;
 }
 
 export type SubscriptionStatus = 'active' | 'scheduled' | 'cancelled' | 'past_due' | 'unknown';
@@ -151,6 +155,8 @@ export interface ConversationSnapshot {
   panel: PanelData;
   /** O robô já mandou o link de cancelamento a este e-mail nos últimos 7 dias (preenchido pela fila). */
   cancelLinkSent?: boolean;
+  /** O robô já mandou o link de acesso a este e-mail nas últimas 24h (preenchido pela fila). */
+  accessLinkSent?: boolean;
 }
 
 /**

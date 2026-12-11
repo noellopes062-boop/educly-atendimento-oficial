@@ -670,7 +670,7 @@ const PATTERNS = {
   ),
   /** Erro técnico de acesso, tela branca, carregamento, cache ou bug em aula. */
   techIssue: re(
-    'tela branca|pantalla en blanco|blank screen|white screen|ecran blanc|schermo bianco|weisser bildschirm|bialy ekran',
+    'tela (em )?branc[ao]|pantalla (en )?blanc[ao]|blank screen|white screen|ecran blanc|schermo bianco|weisser bildschirm|bialy ekran',
     'nao carrega|no carga|not loading|won.?t load|ne charge pas|non carica|ladt nicht|nie laduje',
     'nao abre|no abre|won.?t open|doesn.?t open|ne s.?ouvre pas|non si apre|offnet nicht|nie otwiera',
     'erro(r)? (ao|al|de|in|when|loading|acess|acced|login|entrar)|error message|mensaje de error|mensagem de erro',
@@ -846,6 +846,21 @@ const AGENT = {
   ),
   /** Já enviamos o passo de limpar cache (/resetcache) nesta conversa. */
   resetCache: re('reset-cache'),
+  /** Já reenviamos o e-mail/link de acesso (/LA) nesta conversa (11 idiomas). */
+  accessLink: re(
+    'hemos reenviado el correo de acceso',
+    "resent your .{0,25}access email",
+    "avons renvoye ton e-?mail d.acces",
+    'reenviamos o e-?mail de acesso',
+    'zugangsdaten erneut per e-?mail zugesendet',
+    "inviato di nuovo l.e-?mail di accesso",
+    'ponownie wyslalismy e-?mail z dostepem',
+    'アクセス案内メールを再送しました',
+    '접속 안내 이메일을 다시 보내',
+    'ส่งอีเมลสำหรับเข้าใช้งาน.{0,30}อีกครั้งแล้ว',
+    'एक्सेस ईमेल दोबारा भेज दिया है',
+    'magic link',
+  ),
 } as const;
 
 export function agentSaid(kind: keyof typeof AGENT, text: string): boolean {

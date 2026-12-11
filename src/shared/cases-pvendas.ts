@@ -6,7 +6,7 @@ export type ExtraLang = Exclude<Lang, 'es' | 'en' | 'fr'>;
  * Textos oficiais do PVendas (comandos aprovados em todos os 11 idiomas) com variáveis dinâmicas.
  * Nenhum texto leva saudação nem despedida: cases.ts aplica GREETING e o PVendas assina.
  */
-export const PVENDAS_ALL: Record<'PDE' | 'RESET_CACHE' | 'SCREENSHOT' | 'O_PREMIUM' | 'O4', Record<Lang, string[]>> = {
+export const PVENDAS_ALL: Record<'PDE' | 'LA' | 'RESET_CACHE' | 'SCREENSHOT' | 'O_PREMIUM' | 'O4', Record<Lang, string[]>> = {
   "PDE": {
     "es": [
       "Gracias por contactarnos.",
@@ -106,6 +106,74 @@ export const PVENDAS_ALL: Record<'PDE' | 'RESET_CACHE' | 'SCREENSHOT' | 'O_PREMI
       "Mit diesen Angaben können wir eine umfassendere Suche durchführen, prüfen, ob dein Kauf mit einer deiner E-Mail-Adressen verknüpft ist, und dir helfen, dein Anliegen schneller zu lösen.",
       "Bitte versuche, uns alle verfügbaren Informationen in einer einzigen Antwort zu senden, damit wir ohne unnötige Verzögerungen weitermachen können.",
       "Wir sind für dich da und helfen dir gerne weiter."
+    ]
+  },
+  "LA": {
+    "es": [
+      "Hemos reenviado el correo de acceso a {BRAND}, con tu contraseña cuando corresponda.",
+      "Por favor, revisa tu bandeja de entrada y también las carpetas de spam, correo no deseado, promociones, social, archivados y papelera.",
+      "También puedes acceder directamente desde este enlace:",
+      "{AUTH_URL}"
+    ],
+    "en": [
+      "We've resent your {BRAND} access email, including your password when applicable.",
+      "Please check your inbox and also your spam, junk, promotions, social, archived, and trash folders.",
+      "You can also access the platform directly here:",
+      "{AUTH_URL}"
+    ],
+    "fr": [
+      "Nous avons renvoyé ton e-mail d'accès à {BRAND}, avec ton mot de passe lorsque cela s'applique.",
+      "Merci de vérifier ta boîte de réception ainsi que les dossiers spam, courrier indésirable, promotions, réseaux sociaux, archives et corbeille.",
+      "Tu peux également accéder directement à la plateforme ici :",
+      "{AUTH_URL}"
+    ],
+    "pt": [
+      "Reenviamos o e-mail de acesso à {BRAND}, com a sua senha quando for o caso.",
+      "Por favor, verifique sua caixa de entrada e também as pastas de spam, lixo eletrônico, promoções, social, arquivados e lixeira.",
+      "Você também pode acessar diretamente por este link:",
+      "{AUTH_URL}"
+    ],
+    "hi": [
+      "हमने आपका {BRAND} एक्सेस ईमेल दोबारा भेज दिया है, जिसमें ज़रूरत होने पर आपका पासवर्ड भी शामिल है।",
+      "कृपया अपना इनबॉक्स देखें, और साथ ही स्पैम, जंक, प्रमोशन, सोशल, आर्काइव और ट्रैश फ़ोल्डर भी जाँच लें।",
+      "आप सीधे यहाँ से भी प्लेटफ़ॉर्म पर जा सकते हैं:",
+      "{AUTH_URL}"
+    ],
+    "it": [
+      "Ti abbiamo inviato di nuovo l'e-mail di accesso a {BRAND}, con la password quando prevista.",
+      "Controlla la tua casella di posta in arrivo e anche le cartelle spam, posta indesiderata, promozioni, social, archivio e cestino.",
+      "Puoi anche accedere direttamente alla piattaforma da qui:",
+      "{AUTH_URL}"
+    ],
+    "ja": [
+      "{BRAND}のアクセス案内メールを再送しました（該当する場合はパスワードも記載しています）。",
+      "受信トレイのほか、迷惑メール、プロモーション、ソーシャル、アーカイブ、ゴミ箱の各フォルダもご確認ください。",
+      "また、こちらから直接プラットフォームにアクセスすることもできます：",
+      "{AUTH_URL}"
+    ],
+    "pl": [
+      "Ponownie wysłaliśmy e-mail z dostępem do {BRAND}, wraz z hasłem, jeśli dotyczy.",
+      "Sprawdź skrzynkę odbiorczą, a także foldery Spam, Oferty, Społeczności, Archiwum i Kosz.",
+      "Możesz też wejść na platformę bezpośrednio tutaj:",
+      "{AUTH_URL}"
+    ],
+    "th": [
+      "เราได้ส่งอีเมลสำหรับเข้าใช้งาน {BRAND} ให้คุณอีกครั้งแล้ว รวมถึงรหัสผ่านในกรณีที่จำเป็น",
+      "โปรดตรวจดูกล่องจดหมายของคุณ รวมถึงโฟลเดอร์สแปม อีเมลขยะ โปรโมชัน โซเชียล ที่เก็บถาวร และถังขยะด้วย",
+      "คุณยังเข้าสู่แพลตฟอร์มได้โดยตรงที่นี่:",
+      "{AUTH_URL}"
+    ],
+    "ko": [
+      "{BRAND} 접속 안내 이메일을 다시 보내 드렸어요. 해당되는 경우 비밀번호도 함께 들어 있어요.",
+      "받은편지함과 함께 스팸함, 정크 메일함, 프로모션함, 소셜함, 보관함, 휴지통도 확인해 주세요.",
+      "아래 링크에서 플랫폼에 바로 접속하실 수도 있어요:",
+      "{AUTH_URL}"
+    ],
+    "de": [
+      "Wir haben dir die {BRAND}-Zugangsdaten erneut per E-Mail zugesendet, einschließlich deines Passworts, sofern zutreffend.",
+      "Bitte überprüfe deinen Posteingang sowie die Ordner Spam, Junk, Werbung, Soziale Netzwerke, Archiv und Papierkorb.",
+      "Du kannst die Plattform auch direkt über diesen Link öffnen:",
+      "{AUTH_URL}"
     ]
   },
   "RESET_CACHE": {

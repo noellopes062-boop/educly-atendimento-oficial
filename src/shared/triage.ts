@@ -139,8 +139,39 @@ const done = (outcome: TriageResult['outcome'], reason: string, allowed: CaseId[
   vulnerable,
 });
 
+/**
+ * Classificação fail-closed das etiquetas do cabeçalho (.m-ticket-meta .m-etiqueta):
+ * - 'routine': etiquetas operacionais/contadores/status já mostrados no cartão.
+ * - 'informative': lista FECHADA de badges puramente informativos de fila/categoria do PVendas (paddle_action = null).
+ * - 'risk': qualquer etiqueta de risco/urgência/ação manual OU qualquer etiqueta desconhecida (bloqueia sempre).
+ */
+export type TicketTagClass = 'routine' | 'informative' | 'risk';
+
+const ROUTINE_TAG_RE =
+  /^(ticket (aberto|fechado)|(primeiro|segundo|terceiro|quarto|quinto|sexto|s[eé]timo|oitavo|nono|d[eé]cimo|\d+º) ticket|\d+ e-mails? novos?|formul[aá]rio|\d+\s*(min|m|h|d|dias?)\s*esperando|\d+\s*respostas?(?:\(s\))?\s*nossas?(?:\(s\))?)$/i;
+
 /** Etiquetas que só repetem a situação da conta (o cartão já mostra): não pedem pessoa por si só. */
-const STATUS_TAG_RE = /^(cancelamento agendado|assinatura encerrada|aceitou (pausa|novo valor))/i;
+const STATUS_TAG_RE = /^(cancelamento agendado|assinatura encerrada|aceitou (pausa|novo valor))\b/i;
+
+/** Bloqueio rígido com prioridade absoluta para etiquetas de risco, urgência ou ação manual no gateway. */
+const RISK_TAG_RE =
+  /(urg[eê]nc|urgente|fraude|vamp|chargeback|disputa|contesta|[oó]rg[aã]o|procon|indecopi|jur[ií]dic|processo|advogad|den[uú]ncia|reclame|pol[ií]cia|chat de acesso|troca de e-?mail|crise|\bvip\b|prioridade|escalad|humano|manual|alterar\s*\$?1|\bcancelar\b|ativar pacote|reemb|\baceitou\b|oferecer\s*60%|^upsell$)/i;
+
+/** Badges de categoria puramente informativos do PVendas (sem ação destrutiva no gateway). */
+const INFORMATIVE_TAG_RE =
+  /^(funil|auto a1|pitch \$(?:344|381)|fora prazo|explica (produtos|assinatura|upsells)|atualizar pagto|pr[eé]-venda|aula|sem interesse|pediu email correto|dv|d[uú]vidas|out|outros|outros assuntos|enviado)$/i;
+
+export function classifyTicketTag(rawTag: string): TicketTagClass {
+  const tag = rawTag.replace(/\s+/g, ' ').trim();
+  if (!tag) return 'routine';
+  if (ROUTINE_TAG_RE.test(tag) || STATUS_TAG_RE.test(tag)) return 'routine';
+  if (RISK_TAG_RE.test(tag)) return 'risk';
+  if (INFORMATIVE_TAG_RE.test(tag)) return 'informative';
+  return 'risk'; // fail-closed: etiqueta desconhecida pede pessoa
+}
+
+export const isNonBlockingTicketTag = (tag: string): boolean => classifyTicketTag(tag) !== 'risk';
+
 const CANCEL_LINK_TTL_MS = 7 * 24 * 3_600_000;
 
 /** "Re: Cancel" também é pedido do cliente: o assunto com palavra de risco conta sempre. */
@@ -196,7 +227,7 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   if (ticket.botScheduled) return done('skip', 'O Bot vai responder este ticket');
   if (ticket.rawView) return op('A conversa está no modo "Bruto"');
   if (!ticket.canReplyByEmail) return op('Não dá para responder por e-mail neste ticket');
-  const specialTags = ticket.specialTags.filter((tag) => !STATUS_TAG_RE.test(tag));
+  const specialTags = ticket.specialTags.filter((tag) => !isNonBlockingTicketTag(tag));
   if (specialTags.length) return op(`Etiqueta que pede pessoa: ${specialTags.join(', ')}`);
   if (ticket.missingAttachments) return op('Há anexo que não entrou no PVendas (ver no Gmail)');
   if (s.otherTickets.some((t) => t.urgent)) return op('Outro ticket deste cliente tem marca de urgência');
@@ -335,6 +366,15 @@ function linkAlreadySent(s: ConversationSnapshot, now: Date, cancelTtlMs: number
     s.panel.cancelLinkSent ||
       s.cancelLinkSent ||
       s.messages.some((m) => m.sender === 'agent' && agentSaid('cancelLink', m.text) && (!m.at || now.getTime() - m.at < cancelTtlMs)),
+  );
+}
+
+/** O link de acesso (/LA) já foi enviado recentemente (botão, registro do robô nas últimas 24h ou conversa). */
+function accessLinkAlreadySent(s: ConversationSnapshot, now: Date): boolean {
+  return Boolean(
+    s.panel.accessLinkSent ||
+      s.accessLinkSent ||
+      s.messages.some((m) => m.sender === 'agent' && agentSaid('accessLink', m.text) && (!m.at || now.getTime() - m.at < DAY)),
   );
 }
 
@@ -522,6 +562,11 @@ function triageAccount(
   if (has('techIssue', f.all)) {
     return done('ai', '', [...(!sentResetCache ? (['RESET_CACHE'] as CaseId[]) : []), 'SCREENSHOT', 'ACCESS', 'HELP']);
   }
+  const canSendAccessLink =
+    (active || facts.status === 'scheduled') &&
+    Boolean(s.panel.hasAccessLinkButton) &&
+    s.panel.accountEmail === s.ticket.email &&
+    !accessLinkAlreadySent(s, now);
   return done('ai', '', [
     'EXP',
     'RENEW',
@@ -532,6 +577,7 @@ function triageAccount(
     'INVOICE',
     'INFO',
     'JOB',
+    ...(canSendAccessLink ? (['LA'] as CaseId[]) : []),
     'ACCESS',
     ...(!sentResetCache ? (['RESET_CACHE'] as CaseId[]) : []),
     'SCREENSHOT',
