@@ -1,5 +1,5 @@
 import { DEFAULT_MODELS, type ProviderConfig } from './providers';
-import type { ActivityEntry, BotMode, PendingDraft, QueueLock, QueueStats, Settings } from './types';
+import type { ActivityEntry, BotLiveState, BotMode, DiagnosticEntry, PendingDraft, QueueLock, QueueStats, Settings } from './types';
 import { DEFAULT_CUSTOMIZATION, DEFAULT_VARS, normalizeCustomization } from './variables';
 
 export const KEYS = {
@@ -18,6 +18,10 @@ export const KEYS = {
   stats: 'queueStats',
   /** E-mail → quando o robô clicou em "Enviar link de cancelamento". */
   cancelLinks: 'cancelLinksSent',
+  /** Etapa atual ao vivo para feedback visual na tela e no Popup. */
+  liveState: 'botLiveState',
+  /** Trilha detalhada de diagnóstico de cada etapa. */
+  diagLog: 'diagnosticLog',
   version: 'settingsVersion',
 } as const;
 
@@ -42,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
 const MAX_PROCESSED = 3000;
 const MAX_ACTIVITY = 200;
 const MAX_LEFT_FOR_HUMAN = 400;
+const MAX_DIAG_LOG = 150;
 const MODES: readonly BotMode[] = ['auto_queue', 'manual_approval', 'simulate'];
 const DAY_MS = 24 * 3_600_000;
 /** O link de cancelamento vale 7 dias por padrão: dentro disso, não se manda outro. */
@@ -212,5 +217,46 @@ export function bumpStats(field: 'sent' | 'wouldSend' | 'left' | 'errors'): Prom
     const stats: QueueStats = { since: Date.now(), sent: 0, wouldSend: 0, left: 0, errors: 0, ...stored };
     stats[field] += 1;
     await chrome.storage.local.set({ [KEYS.stats]: stats });
+  });
+}
+
+/* ---------- feedback visual ao vivo e logs de diagnóstico ---------- */
+
+export async function setLiveState(state: BotLiveState): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [KEYS.liveState]: state });
+  } catch {
+    // contexto invalidado ou ambiente sem storage: diagnóstico nunca pode derrubar o robô
+  }
+}
+
+export function logDiag(entry: Omit<DiagnosticEntry, 'at'> & { at?: number }): Promise<void> {
+  const full: DiagnosticEntry = { ...entry, at: entry.at ?? Date.now() };
+  try {
+    const prefix = `[EDUCLY][${full.source}/${full.step}]`;
+    if (full.level === 'error') console.error(prefix, full.message, full.meta ?? '');
+    else if (full.level === 'warn') console.warn(prefix, full.message, full.meta ?? '');
+    else console.debug(prefix, full.message, full.meta ?? '');
+  } catch {
+    // console indisponível
+  }
+  return serialized(async () => {
+    try {
+      const list = await read<DiagnosticEntry[]>(KEYS.diagLog, []);
+      list.unshift(full);
+      await chrome.storage.local.set({ [KEYS.diagLog]: list.slice(0, MAX_DIAG_LOG) });
+    } catch {
+      // diagnóstico nunca interrompe o fluxo principal
+    }
+  });
+}
+
+export function clearDiagLog(): Promise<void> {
+  return serialized(async () => {
+    try {
+      await chrome.storage.local.remove(KEYS.diagLog);
+    } catch {
+      // ignora
+    }
   });
 }

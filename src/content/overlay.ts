@@ -1,5 +1,7 @@
+import { formatDiagTime } from '../shared/diagnostics';
 import { KEYS, setDraft, withDefaults } from '../shared/storage';
-import type { BotMode, PendingDraft, Settings } from '../shared/types';
+import type { BotLiveState, BotMode, BotStatus, DiagnosticEntry, PendingDraft, Settings } from '../shared/types';
+import { getExtensionVersion } from '../shared/version';
 
 interface OverlayHandlers {
   onApprove(draft: PendingDraft, text: string): Promise<void>;
@@ -8,6 +10,13 @@ interface OverlayHandlers {
 }
 
 const HOST_ID = 'educly-bot-overlay';
+
+const STATUS_FALLBACK: Record<BotStatus, string> = {
+  activated: 'Ativado',
+  paused: 'Pausado',
+  deactivated: 'Desativado',
+  connection_error: 'Erro de conexão',
+};
 
 const CSS = `
   :host { all: initial; }
@@ -26,9 +35,38 @@ const CSS = `
   button { font: inherit; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
   button.primary { background: #4338ca; color: #fff; }
   button.secondary { background: #e0e7ff; color: #3730a3; }
-  button.ghost { background: #f3f4f6; color: #374151; }
+  button.ghost { background: #f3f4f6; color: #3730a3; }
   button:disabled { opacity: .5; cursor: default; }
   .err { color: #b91c1c; margin-top: 6px; }
+
+  /* HUD discreto de etapas ao vivo (canto inferior esquerdo) */
+  .hud { position: fixed; left: 14px; bottom: 14px; width: 320px; max-width: calc(100vw - 28px);
+    z-index: 2147483646; background: rgba(17, 24, 39, 0.94); color: #f9fafb;
+    border: 1px solid rgba(129, 140, 248, 0.45); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .28); font: 12px/1.4 system-ui, sans-serif; padding: 8px 10px; }
+  .hud.minimized { width: auto; padding: 5px 9px; }
+  .hud-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hud-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .hud-title { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-time { color: #9ca3af; font-size: 11px; flex-shrink: 0; }
+  .hud-actions { display: flex; gap: 4px; flex-shrink: 0; }
+  .hud-btn { background: rgba(255, 255, 255, .12); color: #e5e7eb; border-radius: 6px; padding: 2px 7px; font-size: 11px; }
+  .hud-btn:hover { background: rgba(255, 255, 255, .22); }
+  .dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; background: #9ca3af; }
+  .dot.ok { background: #22c55e; }
+  .dot.warn { background: #f59e0b; }
+  .dot.err { background: #ef4444; }
+  .dot.idle { background: #9ca3af; }
+  .hud-detail { margin-top: 5px; color: #e5e7eb; word-break: break-word; }
+  .hud-ticket { margin-top: 3px; color: #a5b4fc; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-dom { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .hud-chip { background: rgba(255, 255, 255, .09); color: #d1d5db; border-radius: 5px; padding: 1px 5px; font-size: 10px; }
+  .hud-chip.bad { background: rgba(239, 68, 68, .25); color: #fecaca; }
+  .hud-logs { margin-top: 7px; max-height: 180px; overflow: auto; border-top: 1px solid rgba(255,255,255,.12); padding-top: 6px; }
+  .hud-log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; padding: 2px 0;
+    border-bottom: 1px solid rgba(255,255,255,.06); color: #d1d5db; word-break: break-word; }
+  .hud-log.warn { color: #fde68a; background: transparent; border-radius: 0; margin: 0; padding: 2px 0; }
+  .hud-log.error { color: #fca5a5; }
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -54,13 +92,19 @@ export function mountOverlay(handlers: OverlayHandlers): void {
   shadow.appendChild(style);
   const box = el('div', 'box');
   box.hidden = true;
-  shadow.appendChild(box);
+  const hud = el('div', 'hud');
+  shadow.append(box, hud);
 
   let hideTimer: number | undefined;
   let currentDraft: PendingDraft | null = null;
   let currentMode: BotMode = 'manual_approval';
+  let currentStatus: BotStatus = 'deactivated';
+  let currentLive: BotLiveState | null = null;
+  let currentLogs: DiagnosticEntry[] = [];
+  let hudMinimized = false;
+  let hudShowLogs = false;
 
-  const render = (): void => {
+  const renderDraft = (): void => {
     window.clearTimeout(hideTimer);
     box.replaceChildren();
     const draft = currentDraft;
@@ -129,24 +173,120 @@ export function mountOverlay(handlers: OverlayHandlers): void {
     box.append(row, error);
   };
 
+  const renderHud = (): void => {
+    hud.replaceChildren();
+    hud.className = hudMinimized ? 'hud minimized' : 'hud';
+    const version = currentLive?.version ?? getExtensionVersion();
+    const stepText = currentLive ? currentLive.stepLabel : STATUS_FALLBACK[currentStatus];
+    const dotKind =
+      currentLive?.level === 'error' || currentStatus === 'connection_error'
+        ? 'err'
+        : currentLive?.level === 'warn' || currentStatus === 'paused'
+          ? 'warn'
+          : currentStatus === 'activated' && currentLive?.step !== 'idle'
+            ? 'ok'
+            : 'idle';
+
+    const top = el('div', 'hud-top');
+    const head = el('div', 'hud-head');
+    head.append(el('span', `dot ${dotKind}`), el('span', 'hud-title', `EDUCLY v${version} · ${stepText}`));
+    if (currentLive) head.append(el('span', 'hud-time', formatDiagTime(currentLive.at)));
+
+    const actions = el('div', 'hud-actions');
+    if (!hudMinimized) {
+      const logBtn = el('button', 'hud-btn', hudShowLogs ? 'Ocultar' : `Logs (${currentLogs.length})`);
+      logBtn.type = 'button';
+      logBtn.addEventListener('click', () => {
+        hudShowLogs = !hudShowLogs;
+        renderHud();
+      });
+      actions.append(logBtn);
+    }
+    const minBtn = el('button', 'hud-btn', hudMinimized ? '+' : '–');
+    minBtn.type = 'button';
+    minBtn.title = hudMinimized ? 'Expandir painel de etapas' : 'Minimizar painel de etapas';
+    minBtn.addEventListener('click', () => {
+      hudMinimized = !hudMinimized;
+      renderHud();
+    });
+    actions.append(minBtn);
+
+    top.append(head, actions);
+    hud.append(top);
+
+    if (hudMinimized) return;
+
+    const detail = currentLive?.detail ?? `Status: ${STATUS_FALLBACK[currentStatus]} (modo ${currentMode})`;
+    hud.append(el('div', 'hud-detail', detail));
+
+    if (currentLive?.client || currentLive?.subject) {
+      hud.append(el('div', 'hud-ticket', `${currentLive.client || '(sem nome)'} — ${currentLive.subject || '(sem assunto)'}`));
+    }
+
+    if (currentLive?.dom) {
+      const d = currentLive.dom;
+      const domRow = el('div', 'hud-dom');
+      domRow.append(
+        el('span', d.rowsTotal === 0 ? 'hud-chip bad' : 'hud-chip', `Linhas: ${d.rowsTotal}`),
+        el('span', 'hud-chip', `Pend: ${d.rowsPending}`),
+        el('span', 'hud-chip', `Vistas: ${d.rowsHandled}`),
+        el('span', d.hasConversation ? 'hud-chip' : 'hud-chip bad', `Conv: ${d.hasConversation ? 'sim' : 'não'}`),
+        el('span', d.panelState === 'loaded' || d.panelState === 'not_found' ? 'hud-chip' : 'hud-chip bad', `Cartão: ${d.panelState}`),
+        el('span', d.hasComposer ? 'hud-chip' : 'hud-chip bad', `Campo: ${d.hasComposer ? 'sim' : 'não'}`),
+      );
+      if (d.translated) domRow.append(el('span', 'hud-chip bad', 'TRADUZIDA'));
+      hud.append(domRow);
+    }
+
+    if (hudShowLogs) {
+      const logsBox = el('div', 'hud-logs');
+      if (currentLogs.length === 0) {
+        logsBox.append(el('div', 'hud-log', 'Nenhum evento registrado ainda.'));
+      } else {
+        for (const item of currentLogs.slice(0, 12)) {
+          logsBox.append(el('div', `hud-log ${item.level}`, `${formatDiagTime(item.at)} [${item.step}] ${item.message}`));
+        }
+      }
+      hud.append(logsBox);
+    }
+  };
+
   void (async () => {
-    const stored = await chrome.storage.local.get([KEYS.draft, KEYS.settings]);
-    currentMode = withDefaults(stored[KEYS.settings] as Partial<Settings> | undefined).mode;
+    const stored = await chrome.storage.local.get([KEYS.draft, KEYS.settings, KEYS.liveState, KEYS.diagLog]);
+    const settings = withDefaults(stored[KEYS.settings] as Partial<Settings> | undefined);
+    currentMode = settings.mode;
+    currentStatus = settings.status;
     currentDraft = (stored[KEYS.draft] as PendingDraft | undefined) ?? null;
-    render();
+    currentLive = (stored[KEYS.liveState] as BotLiveState | undefined) ?? null;
+    currentLogs = (stored[KEYS.diagLog] as DiagnosticEntry[] | undefined) ?? [];
+    renderDraft();
+    renderHud();
   })();
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    let changed = false;
+    let draftChanged = false;
+    let hudChanged = false;
     if (KEYS.settings in changes) {
-      currentMode = withDefaults(changes[KEYS.settings].newValue as Partial<Settings> | undefined).mode;
-      changed = true;
+      const settings = withDefaults(changes[KEYS.settings].newValue as Partial<Settings> | undefined);
+      currentMode = settings.mode;
+      currentStatus = settings.status;
+      draftChanged = true;
+      hudChanged = true;
     }
     if (KEYS.draft in changes) {
       currentDraft = (changes[KEYS.draft].newValue as PendingDraft | undefined) ?? null;
-      changed = true;
+      draftChanged = true;
     }
-    if (changed) render();
+    if (KEYS.liveState in changes) {
+      currentLive = (changes[KEYS.liveState].newValue as BotLiveState | undefined) ?? null;
+      hudChanged = true;
+    }
+    if (KEYS.diagLog in changes) {
+      currentLogs = (changes[KEYS.diagLog].newValue as DiagnosticEntry[] | undefined) ?? [];
+      hudChanged = true;
+    }
+    if (draftChanged) renderDraft();
+    if (hudChanged) renderHud();
   });
 }

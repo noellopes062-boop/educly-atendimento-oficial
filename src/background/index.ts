@@ -1,10 +1,13 @@
 import { CLOCK_PORT } from '../content/clock';
+import { sanitizeUrl } from '../shared/diagnostics';
 import { answer, LlmError, PROVIDER_LABEL, testConnection } from '../shared/llm';
-import { KEYS, SETTINGS_VERSION, getSettings, migrateToV5, providerConfig } from '../shared/storage';
-import type { BackgroundRequest, BotStatus, GenerateResponse, Settings, SimpleResponse } from '../shared/types';
+import { KEYS, SETTINGS_VERSION, getSettings, logDiag, migrateToV5, providerConfig } from '../shared/storage';
+import type { BackgroundDiagnostics, BackgroundRequest, BotStatus, GenerateResponse, Settings, SimpleResponse } from '../shared/types';
+import { getExtensionVersion } from '../shared/version';
 
 const PVENDAS_URL_PATTERN = 'https://*.contraestatisticallc.com/*';
 const tabPorts = new Map<number, Set<chrome.runtime.Port>>();
+const swStartedAt = Date.now();
 
 const BADGES: Record<BotStatus, { text: string; color: string }> = {
   activated: { text: 'ON', color: '#16a34a' },
@@ -59,7 +62,8 @@ async function syncBadge(): Promise<void> {
 /** Vindo de uma versão anterior, a v5 começa DESLIGADA e no Atendimento Oficial (as chaves ficam). */
 chrome.runtime.onInstalled.addListener(async (details) => {
   const stored = await chrome.storage.local.get([KEYS.settings, KEYS.version]);
-  if (stored[KEYS.version] !== SETTINGS_VERSION) {
+  const migrated = stored[KEYS.version] !== SETTINGS_VERSION;
+  if (migrated) {
     await chrome.storage.local.set({
       [KEYS.settings]: migrateToV5(stored[KEYS.settings] as Partial<Settings> | undefined),
       [KEYS.version]: SETTINGS_VERSION,
@@ -67,6 +71,13 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     await chrome.storage.local.remove([KEYS.processed, KEYS.leftMessages, KEYS.handledRows, KEYS.draft, KEYS.stats, KEYS.activity, KEYS.leftForHuman]);
   }
   await syncBadge();
+  void logDiag({
+    source: 'background',
+    step: 'background',
+    level: 'info',
+    message: `Extensão carregada (${details?.reason ?? 'evento'}) v${getExtensionVersion()}`,
+    meta: { migrated },
+  });
   // Na primeira instalação (sem chave salva), abre Opções direto para o usuário só colar a chave e salvar.
   if (details?.reason === 'install') {
     const config = providerConfig(await getSettings());
@@ -110,6 +121,28 @@ async function handleGenerate(request: Extract<BackgroundRequest, { type: 'GENER
   return { ok: true, reply, decision };
 }
 
+async function handleGetDiagnostics(): Promise<BackgroundDiagnostics> {
+  let pvendasTabsOpen = 0;
+  let pvendasUrls: string[] = [];
+  if (typeof chrome.tabs?.query === 'function') {
+    try {
+      const tabs = await chrome.tabs.query({ url: PVENDAS_URL_PATTERN });
+      pvendasTabsOpen = tabs.length;
+      pvendasUrls = tabs.map((t) => sanitizeUrl(t.url));
+    } catch {
+      // ambiente sem tabs.query
+    }
+  }
+  return {
+    ok: true,
+    swVersion: getExtensionVersion(),
+    swStartedAt,
+    connectedTabs: tabPorts.size,
+    pvendasTabsOpen,
+    pvendasUrls,
+  };
+}
+
 /** Relógio da fila (content/clock.ts): o service worker não é segurado quando a aba do PVendas está escondida. */
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== CLOCK_PORT || port.sender?.id !== chrome.runtime.id) return;
@@ -126,6 +159,13 @@ chrome.runtime.onConnect.addListener((port) => {
     void getSettings().then((s) => {
       if (s.status === 'activated') void setTabDiscardProtection(tabId, true);
     });
+    void logDiag({
+      source: 'background',
+      step: 'background',
+      level: 'info',
+      message: 'Aba do PVendas conectada ao motor',
+      meta: { tabId, connectedTabs: tabPorts.size, url: sanitizeUrl(port.sender?.tab?.url) },
+    });
   }
 
   port.onDisconnect.addListener(() => {
@@ -135,6 +175,13 @@ chrome.runtime.onConnect.addListener((port) => {
       const ports = tabPorts.get(tabId);
       ports?.delete(port);
       if (ports && ports.size === 0) tabPorts.delete(tabId);
+      void logDiag({
+        source: 'background',
+        step: 'background',
+        level: 'warn',
+        message: 'Aba do PVendas desconectada do motor',
+        meta: { tabId, connectedTabs: tabPorts.size },
+      });
     }
   });
 
@@ -171,12 +218,21 @@ chrome.runtime.onMessage.addListener((message: BackgroundRequest, sender, sendRe
       } else if (message.type === 'TEST_KEY') {
         await testConnection({ provider: message.provider, apiKey: message.apiKey, model: message.model, baseUrl: message.baseUrl });
         sendResponse({ ok: true } satisfies SimpleResponse);
+      } else if (message.type === 'GET_DIAGNOSTICS') {
+        sendResponse(await handleGetDiagnostics());
       } else {
         sendResponse({ ok: false, error: 'Mensagem desconhecida.' });
       }
     } catch (error) {
       const text = error instanceof LlmError || error instanceof Error ? error.message : 'Erro desconhecido.';
       const status = error instanceof LlmError ? error.status : undefined;
+      void logDiag({
+        source: 'background',
+        step: 'background',
+        level: 'error',
+        message: `Erro em ${message.type}: ${text}`,
+        meta: { status: status ?? null },
+      });
       sendResponse({ ok: false, error: text, ...(status !== undefined ? { status } : {}) });
     }
   })();

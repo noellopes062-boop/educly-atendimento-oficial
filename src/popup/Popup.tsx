@@ -1,8 +1,19 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { formatDiagnosticsText, formatDiagTime } from '../shared/diagnostics';
 import { PROVIDER_LABEL } from '../shared/providers';
 import { exportHtml } from '../shared/report';
-import { clearHandledRows, clearHistory, KEYS, patchSettings, providerConfig, setDraft, setLastError } from '../shared/storage';
-import type { ActivityEntry, BotMode, BotStatus, PendingDraft, QueueStats } from '../shared/types';
+import { clearDiagLog, clearHandledRows, clearHistory, KEYS, patchSettings, providerConfig, setDraft, setLastError } from '../shared/storage';
+import type {
+  ActivityEntry,
+  BackgroundDiagnostics,
+  BotLiveState,
+  BotMode,
+  BotStatus,
+  DiagnosticEntry,
+  PendingDraft,
+  QueueLock,
+  QueueStats,
+} from '../shared/types';
 import { getExtensionVersion } from '../shared/version';
 import { useSettings, useStorage } from '../ui/hooks';
 
@@ -39,6 +50,15 @@ function download(entries: ActivityEntry[]): void {
   URL.revokeObjectURL(url);
 }
 
+function downloadDiagnostics(text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `diagnostico-educly-${new Date().toISOString().slice(0, 10)}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export default function Popup() {
   const settings = useSettings();
   const draft = useStorage<PendingDraft | null>(KEYS.draft, null);
@@ -46,10 +66,27 @@ export default function Popup() {
   const activity = useStorage<ActivityEntry[]>(KEYS.activity, []);
   const left = useStorage<ActivityEntry[]>(KEYS.leftForHuman, []);
   const stats = useStorage<QueueStats | null>(KEYS.stats, null);
+  const liveState = useStorage<BotLiveState | null>(KEYS.liveState, null);
+  const diagLog = useStorage<DiagnosticEntry[]>(KEYS.diagLog, []);
+  const queueLock = useStorage<QueueLock | null>(KEYS.queueLock, null);
+  const [bgDiag, setBgDiag] = useState<BackgroundDiagnostics | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [feedback, setFeedback] = useState('');
   const config = providerConfig(settings);
   const hasApiKey = Boolean(config.apiKey);
+
+  const refreshDiagnostics = useCallback(async () => {
+    try {
+      const res = (await chrome.runtime.sendMessage({ type: 'GET_DIAGNOSTICS' })) as BackgroundDiagnostics | undefined;
+      if (res?.ok) setBgDiag(res);
+    } catch {
+      setBgDiag(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDiagnostics();
+  }, [refreshDiagnostics]);
 
   const setStatus = async (status: BotStatus) => {
     if (status === 'activated') {
@@ -57,6 +94,7 @@ export default function Popup() {
       await setLastError('');
     }
     await patchSettings({ status });
+    void refreshDiagnostics();
   };
   /** Trocar de modo pausa: ninguém vira automático sem clicar em Ativar de novo. */
   const setMode = async (mode: BotMode) => {
@@ -64,10 +102,41 @@ export default function Popup() {
     await patchSettings({ mode, ...(settings.status === 'activated' ? { status: 'paused' as const } : {}) });
   };
 
+  const buildDiagText = () =>
+    formatDiagnosticsText({
+      settings,
+      liveState,
+      diagLog,
+      bgDiag,
+      queueLock,
+      lastError,
+    });
+
+  const copyDiagnostics = async () => {
+    const text = buildDiagText();
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback('Diagnóstico copiado! Pode colar e enviar para análise.');
+    } catch {
+      downloadDiagnostics(text);
+      setFeedback('Não deu para copiar direto; diagnóstico baixado em .txt.');
+    }
+  };
+
   const needsResume = settings.status === 'connection_error';
   const hasHistory = activity.length > 0 || left.length > 0 || Boolean(stats);
   const noKeyTitle = hasApiKey ? undefined : 'Configure a chave da API em Opções antes de ativar';
   const version = getExtensionVersion();
+
+  const needsTabReload = Boolean(bgDiag && bgDiag.pvendasTabsOpen > 0 && bgDiag.connectedTabs === 0);
+  const liveDotClass =
+    needsTabReload || liveState?.level === 'error'
+      ? 'err'
+      : liveState?.level === 'warn'
+        ? 'warn'
+        : settings.status === 'activated' && liveState && liveState.step !== 'idle'
+          ? 'ok'
+          : 'idle';
 
   return (
     <div className="popup">
@@ -91,6 +160,12 @@ export default function Popup() {
       </div>
 
       {!hasApiKey && <div className="notice">Falta configurar a chave da API ({PROVIDER_LABEL[config.provider]}) em Opções.</div>}
+      {needsTabReload && (
+        <div className="error">
+          Aba do PVendas aberta sem script ativo (normal após atualizar a extensão). <strong>Aperte F5 na aba do PVendas</strong> para
+          reconectar.
+        </div>
+      )}
       {settings.mode === 'simulate' && (
         <div className="notice">
           Teste: abre os tickets da fila, lê tudo e mostra o que responderia. Não escreve no campo e não clica em Enviar.
@@ -129,6 +204,102 @@ export default function Popup() {
           Desativar
         </button>
       </div>
+
+      <div className="live-card">
+        <div className="live-card-head">
+          <div className="live-step-title">
+            <span className={`live-dot ${liveDotClass}`} />
+            <strong>{liveState ? liveState.stepLabel : 'Aguardando sinal do PVendas'}</strong>
+            {liveState && <span className="hint live-time">{formatDiagTime(liveState.at)}</span>}
+          </div>
+          <button type="button" className="mini-btn" title="Atualizar diagnóstico" onClick={() => void refreshDiagnostics()}>
+            ↻
+          </button>
+        </div>
+
+        <div className="hint live-conn">
+          {bgDiag ? (
+            bgDiag.connectedTabs > 0 ? (
+              `✓ ${bgDiag.connectedTabs} aba(s) do PVendas conectada(s)`
+            ) : bgDiag.pvendasTabsOpen > 0 ? (
+              `⚠ ${bgDiag.pvendasTabsOpen} aba(s) aberta(s), 0 conectada(s) — dê F5 no PVendas`
+            ) : (
+              'Nenhuma aba do PVendas aberta (contraestatisticallc.com)'
+            )
+          ) : (
+            'Verificando conexão com a aba do PVendas…'
+          )}
+        </div>
+
+        {liveState ? (
+          <>
+            <div className="live-detail">{liveState.detail}</div>
+            {(liveState.client || liveState.subject) && (
+              <div className="hint">
+                Ticket: <strong>{liveState.client || '(sem nome)'}</strong> — {liveState.subject || '(sem assunto)'}
+              </div>
+            )}
+            {liveState.dom && (
+              <div className="dom-pills">
+                <span className={`dom-pill ${liveState.dom.rowsTotal === 0 ? 'bad' : ''}`}>Linhas: {liveState.dom.rowsTotal}</span>
+                <span className="dom-pill">Pend: {liveState.dom.rowsPending}</span>
+                <span className="dom-pill">Vistas: {liveState.dom.rowsHandled}</span>
+                <span className={`dom-pill ${!liveState.dom.hasConversation ? 'bad' : ''}`}>
+                  Conv: {liveState.dom.hasConversation ? 'sim' : 'não'}
+                </span>
+                <span
+                  className={`dom-pill ${liveState.dom.panelState !== 'loaded' && liveState.dom.panelState !== 'not_found' ? 'bad' : ''}`}
+                >
+                  Cartão: {liveState.dom.panelState}
+                </span>
+                <span className={`dom-pill ${!liveState.dom.hasComposer ? 'bad' : ''}`}>
+                  Campo: {liveState.dom.hasComposer ? 'sim' : 'não'}
+                </span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="hint">Abra a aba do PVendas (ou aperte F5 se já estiver aberta) para ver as etapas ao vivo.</div>
+        )}
+      </div>
+
+      <details className="diag-details">
+        <summary>Logs de diagnóstico ({diagLog.length})</summary>
+        <div className="row">
+          <button type="button" className="secondary" onClick={() => void copyDiagnostics()}>
+            Copiar diagnóstico
+          </button>
+          <button type="button" className="secondary" onClick={() => downloadDiagnostics(buildDiagText())}>
+            Baixar log
+          </button>
+          {diagLog.length > 0 && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={async () => {
+                await clearDiagLog();
+                setFeedback('Logs de diagnóstico limpos.');
+              }}
+            >
+              Limpar logs
+            </button>
+          )}
+        </div>
+        <div className="log diag-log">
+          {diagLog.length === 0 ? (
+            <div className="log-item hint">Nenhum evento registrado ainda.</div>
+          ) : (
+            diagLog.slice(0, 60).map((entry, i) => (
+              <div key={`${entry.at}-${entry.step}-${i}`} className={`log-item diag-item ${entry.level}`}>
+                <span className="diag-meta">
+                  {formatDiagTime(entry.at)} · [{entry.source}/{entry.step}]
+                </span>{' '}
+                {entry.message}
+              </div>
+            ))
+          )}
+        </div>
+      </details>
 
       {settings.mode === 'manual_approval' && draft && draft.state === 'pending' && (
         <>

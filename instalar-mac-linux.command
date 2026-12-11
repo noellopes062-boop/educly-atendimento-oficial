@@ -21,7 +21,7 @@ done
 
 echo ""
 echo "========================================================================"
-echo "  EDUCLY - Atendimento Oficial 5.1.1 | Instalador Automatico (Mac/Linux)"
+echo "  EDUCLY - Atendimento Oficial 5.1.2 | Instalador Automatico (Mac/Linux)"
 echo "========================================================================"
 echo ""
 

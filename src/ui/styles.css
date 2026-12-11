@@ -40,6 +40,29 @@ pre.base { white-space: pre-wrap; background: #f9fafb; border: 1px solid #e5e7eb
 details { margin-top: 10px; }
 details summary { cursor: pointer; font-weight: 600; color: #9a3412; }
 
+/* Painel de etapa ao vivo e logs de diagnóstico no Popup */
+.live-card { margin-top: 12px; padding: 9px 10px; border: 1px solid #e5e7eb; border-radius: 10px; background: #f9fafb; }
+.live-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.live-step-title { display: flex; align-items: center; gap: 6px; font-size: 13px; min-width: 0; }
+.live-time { margin-top: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.live-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; background: #9ca3af; }
+.live-dot.ok { background: #16a34a; }
+.live-dot.warn { background: #d97706; }
+.live-dot.err { background: #dc2626; }
+.live-dot.idle { background: #9ca3af; }
+.mini-btn { padding: 2px 7px; font-size: 12px; background: #e0e7ff; color: #3730a3; border-radius: 6px; }
+.live-conn { margin-top: 4px; }
+.live-detail { margin-top: 5px; font-size: 12px; color: #1f2937; word-break: break-word; }
+.dom-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.dom-pill { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: #eef2ff; color: #3730a3; }
+.dom-pill.bad { background: #fee2e2; color: #991b1b; }
+.diag-details summary { color: #3730a3; }
+.diag-log { margin-top: 6px; max-height: 200px; }
+.diag-item { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-word; }
+.diag-item.warn { background: #fffbeb; color: #92400e; }
+.diag-item.error { background: #fef2f2; color: #991b1b; }
+.diag-meta { font-weight: 700; }
+
 /* Abas e editor de personalização */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid #e5e7eb; padding-bottom: 10px; margin: 12px 0 14px; }
 .tab { background: #f3f4f6; color: #374151; font-weight: 600; padding: 7px 14px; }

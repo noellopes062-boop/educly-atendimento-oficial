@@ -226,9 +226,73 @@ export interface QueueStats {
   errors: number;
 }
 
+export type DiagnosticLevel = 'info' | 'warn' | 'error';
+
+export type BotStep =
+  | 'boot'
+  | 'idle'
+  | 'waiting_lock'
+  | 'scanning'
+  | 'opening_ticket'
+  | 'waiting_ticket'
+  | 'reading_screen'
+  | 'triaging'
+  | 'calling_ai'
+  | 'sending'
+  | 'waiting_scan'
+  | 'error';
+
+/** Raio-X rápido dos seletores principais do PVendas na tela atual. */
+export interface DomProbe {
+  rowsTotal: number;
+  rowsPending: number;
+  rowsBot: number;
+  rowsHandled: number;
+  hasConversation: boolean;
+  hasPanel: boolean;
+  panelState: PanelState;
+  hasComposer: boolean;
+  translated: boolean;
+}
+
+/** Estado da etapa atual do robô, atualizado em tempo real para feedback visual. */
+export interface BotLiveState {
+  at: number;
+  tabId: string;
+  url: string;
+  version: string;
+  step: BotStep;
+  stepLabel: string;
+  detail: string;
+  level: DiagnosticLevel;
+  client?: string;
+  subject?: string;
+  dom?: DomProbe;
+}
+
+/** Registro detalhado de cada etapa/evento para diagnóstico. */
+export interface DiagnosticEntry {
+  at: number;
+  source: 'content' | 'background' | 'clock' | 'popup';
+  step: BotStep | 'clock' | 'background' | 'settings';
+  level: DiagnosticLevel;
+  message: string;
+  meta?: Record<string, string | number | boolean | null>;
+}
+
+export interface BackgroundDiagnostics {
+  ok: true;
+  swVersion: string;
+  swStartedAt: number;
+  connectedTabs: number;
+  pvendasTabsOpen: number;
+  pvendasUrls: string[];
+}
+
 export type BackgroundRequest =
   | { type: 'GENERATE'; snapshot: ConversationSnapshot }
-  | { type: 'TEST_KEY'; provider: Provider; apiKey: string; model: string; baseUrl: string };
+  | { type: 'TEST_KEY'; provider: Provider; apiKey: string; model: string; baseUrl: string }
+  | { type: 'GET_DIAGNOSTICS' };
 
 export type GenerateResponse =
   | { ok: true; reply: BotReply; decision: Decision }

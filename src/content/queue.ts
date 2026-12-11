@@ -95,6 +95,24 @@ export function isReady(s: ConversationSnapshot | null): boolean {
   );
 }
 
+/** Explica por que o ticket ainda não está pronto para leitura (ou null quando está pronto). */
+export function diagnoseWaitState(
+  s: ConversationSnapshot | null,
+  row: Pick<RowInfo, 'name' | 'subject'> | null,
+): string | null {
+  if (!s) return 'área de conversa (.m-conversa-dentro) não encontrada na tela';
+  if (row && !ticketMatchesRow(s, row)) {
+    return `ticket aberto não bate com a linha (tela: "${s.ticket.name || '?'}" / "${s.ticket.subject || '(sem assunto)'}" vs fila: "${row.name || '?'}" / "${row.subject || '(sem assunto)'}")`;
+  }
+  if (s.loading) return 'conversa ainda carregando (.m-conversa-carregando)';
+  if (!s.messages.length) return 'nenhuma mensagem encontrada (article.m-msg = 0)';
+  if (!s.ticket.email) return 'e-mail do cliente não encontrado (.m-ticket-email)';
+  if (s.panel.state === 'absent') return 'cartão do cliente (aside.m-cliente) ausente na tela';
+  if (s.panel.state === 'loading') return 'cartão do cliente ainda carregando';
+  if (s.panel.updating) return 'cartão do cliente atualizando dados';
+  return null;
+}
+
 /**
  * Espera o ticket certo abrir e parar de mudar (conversa, cartão e pagamentos), lendo a cada `pollMs`.
  * Devolve a foto estável ou null no tempo limite — nunca uma leitura pela metade.
@@ -104,14 +122,25 @@ export async function waitForTicket(
   doc: ParentNode = document,
   timeoutMs = 25_000,
   pollMs = 250,
+  onProgress?: (reason: string, snapshot: ConversationSnapshot | null) => void,
 ): Promise<ConversationSnapshot | null> {
   const deadline = Date.now() + timeoutMs;
   let last = '';
   let stable = 0;
+  let lastReport = '';
+  const report = (reason: string, s: ConversationSnapshot | null) => {
+    if (!onProgress || reason === lastReport) return;
+    lastReport = reason;
+    onProgress(reason, s);
+  };
+  let lastSnapshot: ConversationSnapshot | null = null;
   while (Date.now() < deadline) {
     const s = readScreen(doc);
-    if (s && (!row || ticketMatchesRow(s, row)) && isReady(s)) {
+    lastSnapshot = s;
+    const waitReason = diagnoseWaitState(s, row);
+    if (s && !waitReason) {
       if (s.panel.hiddenPayments > 0 && expandPayments(doc)) {
+        report(`expandindo ${s.panel.hiddenPayments} pagamento(s) oculto(s) no cartão`, s);
         await sleep(pollMs);
         continue;
       }
@@ -119,11 +148,14 @@ export async function waitForTicket(
       stable = signature === last ? stable + 1 : 0;
       last = signature;
       if (stable >= 2) return s;
+      report(`estabilizando leitura (${stable + 1}/3)`, s);
     } else {
       stable = 0;
       last = '';
+      report(waitReason ?? 'aguardando tela', s);
     }
     await sleep(pollMs);
   }
+  report(diagnoseWaitState(lastSnapshot, row) ?? 'tempo limite ao estabilizar leitura do ticket', lastSnapshot);
   return null;
 }

@@ -1,3 +1,4 @@
+import { logDiag } from '../shared/storage';
 import { useSleeper } from '../shared/utils';
 
 /**
@@ -87,11 +88,25 @@ function ensurePort(): chrome.runtime.Port | null {
     });
     next.onDisconnect.addListener(() => {
       // Ler lastError evita aviso "Unchecked runtime.lastError" quando o SW encerra por inatividade.
-      void chrome.runtime?.lastError;
+      const errMsg = chrome.runtime?.lastError?.message ?? '';
       if (port === next) port = null;
+      void logDiag({
+        source: 'clock',
+        step: 'clock',
+        level: 'warn',
+        message: 'Porta do relógio desconectou do background',
+        meta: { waiting: waiting.size, keepAliveRefs, err: errMsg || null },
+      });
       scheduleReconnect();
     });
     port = next;
+    void logDiag({
+      source: 'clock',
+      step: 'clock',
+      level: 'info',
+      message: 'Porta do relógio conectada ao background',
+      meta: { pendingTimers: waiting.size },
+    });
     if (!flushPending(next)) {
       port = null;
       return null;
@@ -102,6 +117,13 @@ function ensurePort(): chrome.runtime.Port | null {
     if (/context invalidated/i.test(msg) || !chrome.runtime?.id) {
       contextInvalidated = true;
     }
+    void logDiag({
+      source: 'clock',
+      step: 'clock',
+      level: 'error',
+      message: contextInvalidated ? 'Contexto da extensão invalidado (recarregue a aba com F5)' : 'Falha ao conectar porta do relógio',
+      meta: { err: msg || null },
+    });
     port = null;
     return null;
   }
