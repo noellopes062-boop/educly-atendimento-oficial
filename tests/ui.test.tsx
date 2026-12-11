@@ -5,6 +5,7 @@ import Options from '../src/options/Options';
 import Popup from '../src/popup/Popup';
 import { KEYS } from '../src/shared/storage';
 import type { Settings } from '../src/shared/types';
+import { APP_VERSION } from '../src/shared/version';
 import { installChromeMock, type ChromeMockHandle } from './helpers/chromeMock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +76,7 @@ describe('Popup e Opções', () => {
       [KEYS.stats]: { since: 1, sent: 0, wouldSend: 1, left: 1, errors: 0 },
     });
     await mount(<Popup />);
+    expect(container.textContent).toContain(`v${APP_VERSION}`);
     expect(button('Ativar')?.disabled).toBe(true);
     await click('Opções ⚙');
     expect(mock.openOptionsPageMock).toHaveBeenCalledTimes(1);
@@ -122,6 +124,7 @@ describe('Popup e Opções', () => {
       [KEYS.settings]: { provider: 'jev', apiKeys: { jev: 'sk-existing' }, status: 'activated', mode: 'simulate', scanIntervalSec: 45 },
     });
     await mount(<Options />);
+    expect(container.textContent).toContain(`v${APP_VERSION}`);
     expect(container.querySelector<HTMLInputElement>('#key')!.value).toBe('sk-existing');
     // o popup pausou e trocou o modo com a página de Opções aberta
     mock.store[KEYS.settings] = { ...settings(), status: 'paused', mode: 'manual_approval' };

@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { APP_VERSION } from '../../src/shared/version';
 
 export type StorageListener = (
   changes: Record<string, chrome.storage.StorageChange>,
@@ -104,6 +105,7 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
     },
     runtime: {
       id: 'ext-test-id',
+      getManifest: vi.fn(() => ({ version: APP_VERSION })),
       sendMessage: sendMessageMock,
       openOptionsPage: openOptionsPageMock,
       onInstalled: {

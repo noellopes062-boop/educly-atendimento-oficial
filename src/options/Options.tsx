@@ -3,6 +3,7 @@ import { DEFAULT_MODELS, KEY_HINT, normalizeBaseUrl, PROVIDER_LABEL } from '../s
 import { DEFAULT_SETTINGS, patchSettings, setLastError } from '../shared/storage';
 import type { BotMode, Provider, Settings, SimpleResponse } from '../shared/types';
 import { normalizeCustomization } from '../shared/variables';
+import { getExtensionVersion } from '../shared/version';
 import { useSettingsState } from '../ui/hooks';
 import { BackupTab, countCustomTemplates, ResponsesTab, VariablesTab } from './CustomizationTabs';
 
@@ -151,7 +152,12 @@ ${RESPONSE_SKILL}`);
 
   return (
     <div className="page page-wide">
-      <h1>EDUCLY • Atendimento Oficial — Opções</h1>
+      <div className="options-header">
+        <h1>EDUCLY • Atendimento Oficial — Opções</h1>
+        <span className="version-tag" title="Versão instalada da extensão">
+          v{getExtensionVersion()}
+        </span>
+      </div>
 
       <nav className="tabs" aria-label="Seções de configuração">
         <button type="button" className={`tab ${tab === 'general' ? 'active' : ''}`} onClick={() => setTab('general')}>

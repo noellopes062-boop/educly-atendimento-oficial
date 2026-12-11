@@ -3,6 +3,7 @@ import { PROVIDER_LABEL } from '../shared/providers';
 import { exportHtml } from '../shared/report';
 import { clearHandledRows, clearHistory, KEYS, patchSettings, providerConfig, setDraft, setLastError } from '../shared/storage';
 import type { ActivityEntry, BotMode, BotStatus, PendingDraft, QueueStats } from '../shared/types';
+import { getExtensionVersion } from '../shared/version';
 import { useSettings, useStorage } from '../ui/hooks';
 
 const STATUS_LABEL: Record<BotStatus, string> = {
@@ -66,13 +67,19 @@ export default function Popup() {
   const needsResume = settings.status === 'connection_error';
   const hasHistory = activity.length > 0 || left.length > 0 || Boolean(stats);
   const noKeyTitle = hasApiKey ? undefined : 'Configure a chave da API em Opções antes de ativar';
+  const version = getExtensionVersion();
 
   return (
     <div className="popup">
       <div className="popup-header">
         <div>
           <h1>EDUCLY • Atendimento Oficial</h1>
-          <span className={`pill ${settings.status}`}>{STATUS_LABEL[settings.status]}</span>
+          <div className="status-row">
+            <span className={`pill ${settings.status}`}>{STATUS_LABEL[settings.status]}</span>
+            <span className="version-tag" title="Versão instalada da extensão">
+              v{version}
+            </span>
+          </div>
         </div>
         <button type="button" className="secondary" onClick={() => chrome.runtime.openOptionsPage()}>
           Opções ⚙
