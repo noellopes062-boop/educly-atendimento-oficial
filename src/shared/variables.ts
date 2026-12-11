@@ -52,7 +52,7 @@ export interface BotVariables {
   offerMonths: number;
   /** Valor de referência dos meses de acesso completo em US$ (padrão: 87). */
   offerAccessPrice: number;
-  /** Valor de referência do EDUCLY Premium em US$ para espanhol (padrão: 29). */
+  /** Valor de referência do EDUCLY Premium em US$ para espanhol (padrão: 39, alinhado ao /OS+Premium do PVendas). */
   offerPremiumPriceEs: number;
   /** Valor de referência do EDUCLY Premium em US$ para inglês/francês (padrão: 39). */
   offerPremiumPriceOther: number;
@@ -70,6 +70,8 @@ export interface BotVariables {
   rsBankDaysMin: number;
   /** Prazo máximo em dias úteis no banco para a oferta RS (padrão: 15). */
   rsBankDaysMax: number;
+  /** Teto máximo estendido em dias corridos no banco para a oferta RS (padrão: 30). */
+  rsBankDaysLimit: number;
 }
 
 export type CustomTemplateMap = Partial<Record<CaseId, Partial<Record<Lang, string>>>>;
@@ -123,7 +125,7 @@ export const DEFAULT_VARS: BotVariables = {
   cancelLinkDays: 7,
   offerMonths: 3,
   offerAccessPrice: 87,
-  offerPremiumPriceEs: 29,
+  offerPremiumPriceEs: 39,
   offerPremiumPriceOther: 39,
   offerAiPackPrice: 29,
   offerCertCount: 12,
@@ -132,6 +134,7 @@ export const DEFAULT_VARS: BotVariables = {
   rsPercent: 60,
   rsBankDaysMin: 10,
   rsBankDaysMax: 15,
+  rsBankDaysLimit: 30,
 };
 
 export const DEFAULT_CUSTOMIZATION: BotCustomization = {
@@ -162,17 +165,18 @@ export const TEMPLATE_PLACEHOLDERS: readonly PlaceholderInfo[] = [
   { token: '{CANCEL_LINK_DAYS}', label: 'Validade do link de cancelamento (dias)', example: '7' },
   { token: '{OFFER_MONTHS}', label: 'Meses grátis (O1/O2/O3)', example: '3' },
   { token: '{OFFER_ACCESS_PRICE}', label: 'Valor acesso completo (US$)', example: '87' },
-  { token: '{OFFER_PREMIUM_PRICE}', label: 'Valor Premium do idioma (US$)', example: '29 / 39' },
+  { token: '{OFFER_PREMIUM_PRICE}', label: 'Valor Premium do idioma (US$)', example: '39' },
   { token: '{OFFER_AIPACK_PRICE}', label: 'Valor AI Pack (US$)', example: '29' },
   { token: '{OFFER_CERT_COUNT}', label: 'Qtd. certificados', example: '12' },
   { token: '{OFFER_CERT_PRICE}', label: 'Valor certificados (US$)', example: '204' },
   { token: '{OFFER_EBOOK_PRICE}', label: 'Valor e-book (US$)', example: '90' },
-  { token: '{OFFER_O1_TOTAL}', label: 'Total automático O1 (US$)', example: '410 / 420' },
+  { token: '{OFFER_O1_TOTAL}', label: 'Total automático O1 (US$)', example: '420' },
   { token: '{OFFER_O2_TOTAL}', label: 'Total automático O2 (US$)', example: '410' },
   { token: '{OFFER_O3_TOTAL}', label: 'Total automático O3 (US$)', example: '381' },
   { token: '{RS_PERCENT}', label: 'Percentual oferta RS (%)', example: '60' },
   { token: '{RS_BANK_MIN}', label: 'Prazo banco mínimo RS (dias)', example: '10' },
   { token: '{RS_BANK_MAX}', label: 'Prazo banco máximo RS (dias)', example: '15' },
+  { token: '{RS_BANK_LIMIT}', label: 'Prazo banco teto estendido RS (dias)', example: '30' },
 ];
 
 const ALL_LANGS = Object.keys(DEFAULT_VARS.startLinks) as Lang[];
@@ -222,6 +226,7 @@ export function normalizeVars(raw?: Partial<BotVariables> | null): BotVariables 
 
   const rsBankDaysMin = cleanNumber(input.rsBankDaysMin, DEFAULT_VARS.rsBankDaysMin, 1, 60);
   const rsBankDaysMax = Math.max(rsBankDaysMin, cleanNumber(input.rsBankDaysMax, DEFAULT_VARS.rsBankDaysMax, 1, 90));
+  const rsBankDaysLimit = Math.max(rsBankDaysMax, cleanNumber(input.rsBankDaysLimit, DEFAULT_VARS.rsBankDaysLimit, 1, 120));
 
   return {
     brand: cleanString(input.brand, DEFAULT_VARS.brand),
@@ -248,6 +253,7 @@ export function normalizeVars(raw?: Partial<BotVariables> | null): BotVariables 
     rsPercent: cleanNumber(input.rsPercent, DEFAULT_VARS.rsPercent, 1, 99),
     rsBankDaysMin,
     rsBankDaysMax,
+    rsBankDaysLimit,
   };
 }
 
@@ -320,6 +326,7 @@ export function templateVarMap(vars: BotVariables, lang: Lang, extra?: Record<st
     RS_PERCENT: String(vars.rsPercent),
     RS_BANK_MIN: String(vars.rsBankDaysMin),
     RS_BANK_MAX: String(vars.rsBankDaysMax),
+    RS_BANK_LIMIT: String(vars.rsBankDaysLimit),
     ...extra,
   };
 }

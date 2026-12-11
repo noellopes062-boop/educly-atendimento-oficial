@@ -115,6 +115,13 @@ const LANGUAGES = {
 
 export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQuestion> {
   const options = allowed.filter((id) => !FREE_TEXT_CASES.includes(id));
+  const allowsExp = options.includes('EXP');
+  const personYes = allowsExp
+    ? 'it is angry, threatens or accuses; insists on something already asked; says they cancelled, tried to cancel or asked to cancel before; reports that the platform, a lesson or a payment failed; gives an amount, a date, a receipt or another email address; or asks for a change in the account (merely saying they do not recognize or do not remember a charge does NOT require a person when EXP is offered)'
+    : 'it is angry, threatens or accuses; insists on something already asked; denies having bought, authorized or recognized a charge; says they cancelled, tried to cancel or asked to cancel before; reports that the platform, a lesson or a payment failed; gives an amount, a date, a receipt or another email address; or asks for a change in the account';
+  const personNo = allowsExp
+    ? 'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, asking what a charge is or saying they do not recognize a charge without threats or anger, a simple question about the product or about how to pay or enter, or a plain request to cancel, for a refund or for information'
+    : 'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, a simple question about the product or about how to pay or enter, or a plain request to cancel, for a refund or for information';
   return {
     case: {
       type: 'choice',
@@ -129,27 +136,34 @@ export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQ
       type: 'choice',
       instructions: `${WHO} Decide whether a person of the team must read it before any standard reply is sent.`,
       criteria: {
-        yes: 'it is angry, threatens or accuses; insists on something already asked; denies having bought, authorized or recognized a charge; says they cancelled, tried to cancel or asked to cancel before; reports that the platform, a lesson or a payment failed; gives an amount, a date, a receipt or another email address; or asks for a change in the account',
-        no: 'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, a simple question about the product or about how to pay or enter, or a plain request to cancel, for a refund or for information',
+        yes: personYes,
+        no: personNo,
       },
     },
     language: { type: 'choice', instructions: 'In which language did the customer write customer_message (or customer_subject, if the message is empty)?', criteria: LANGUAGES },
   };
 }
 
-export const REVIEW_QUESTIONS: Record<string, JevQuestion> = {
-  verdict: {
-    type: 'choice',
-    instructions: `${WHO} draft_reply is the standard reply that would be sent automatically, with nobody checking it. Judge only whether it is the right reply to customer_message (and customer_subject). Facts about the product and about the account in draft_reply are already verified. It is right for draft_reply to add general facts (that EDUCLY is a paid monthly course, that it is not a job or an income, that the email was an automatic reminder, that nothing was bought). Do not judge tone, length, greeting or signature.`,
-    criteria: {
-      ready: 'draft_reply responds to what the customer says or asks, leaves no request unanswered and cannot harm them',
-      incomplete: 'draft_reply leaves something the customer asked without an answer',
-      off_target: 'draft_reply responds to something the customer did not say or ask',
-      needs_person: 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do',
-      no_reply: 'the message needs no reply (it only thanks, reacts, refuses or is advertising)',
+export function reviewQuestions(caseId?: CaseId): Record<string, JevQuestion> {
+  const isExp = caseId === 'EXP';
+  return {
+    verdict: {
+      type: 'choice',
+      instructions: `${WHO} draft_reply is the standard reply that would be sent automatically, with nobody checking it. Judge only whether it is the right reply to customer_message (and customer_subject). Facts about the product and about the account in draft_reply are already verified. It is right for draft_reply to add general facts (that EDUCLY is a paid monthly course, that it is not a job or an income, that the email was an automatic reminder, that nothing was bought).${isExp ? ' For EXP, explaining the verified account payments and how the monthly subscription works is the approved reply when a customer asks about or does not recognize a charge.' : ''} Do not judge tone, length, greeting or signature.`,
+      criteria: {
+        ready: 'draft_reply responds to what the customer says or asks, leaves no request unanswered and cannot harm them',
+        incomplete: 'draft_reply leaves something the customer asked without an answer',
+        off_target: 'draft_reply responds to something the customer did not say or ask',
+        needs_person: isExp
+          ? 'the customer threatens, accuses of fraud, reports a technical problem, or needs an action that only a person can do (merely not recognizing or asking about a charge is already handled by draft_reply)'
+          : 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do',
+        no_reply: 'the message needs no reply (it only thanks, reacts, refuses or is advertising)',
+      },
     },
-  },
-};
+  };
+}
+
+export const REVIEW_QUESTIONS: Record<string, JevQuestion> = reviewQuestions();
 
 /* ---------- estado ---------- */
 
@@ -207,7 +221,7 @@ const VERDICT_PT: Record<string, string> = {
 
 /** Revisa o texto que sairia. `quick`: casos de passo fixo; só barra o texto que responde outra coisa. */
 export async function jevReview(cfg: ProviderConfig, s: ConversationSnapshot, caseId: CaseId, response: string, now: Date, quick = false): Promise<Review> {
-  const a = await callJev(cfg, { ...jevState(s, now), draft_reply: response.slice(0, 3000) }, REVIEW_QUESTIONS);
+  const a = await callJev(cfg, { ...jevState(s, now), draft_reply: response.slice(0, 3000) }, reviewQuestions(caseId));
   if (quick) {
     const offTarget = a.verdict.probabilities.off_target ?? (a.verdict.choice === 'off_target' ? 1 : 0);
     const approve = offTarget < JEV_LIMITS.quickOffTargetMax;

@@ -233,6 +233,10 @@ export function VariablesTab({ customization, onChange, onFeedback }: TabProps) 
             <label htmlFor="var-rs-max">Prazo banco máx. (dias) {'{RS_BANK_MAX}'}</label>
             <input id="var-rs-max" type="number" min={1} value={vars.rsBankDaysMax} onChange={(e) => setVar('rsBankDaysMax', Number(e.target.value))} />
           </div>
+          <div>
+            <label htmlFor="var-rs-limit">Prazo banco teto estendido (dias) {'{RS_BANK_LIMIT}'}</label>
+            <input id="var-rs-limit" type="number" min={1} value={vars.rsBankDaysLimit} onChange={(e) => setVar('rsBankDaysLimit', Number(e.target.value))} />
+          </div>
         </div>
       </div>
 

@@ -17,11 +17,12 @@ export function parseDate(text: string | undefined): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** Pacotes avulsos (pagamento único). "Educly3Day.AddOn" e "Educly.Combo.AddOn" também são. */
+/** Pacotes avulsos (pagamento único). "Educly3Day.AddOn", "Educly.Combo.AddOn" e downsells também são. */
 const ADDON_RE =
-  /add-?on|one-?time|premium|freelanc|ai ?pack|\bpack\b|combo|desaf|challenge|reto\b|3 ?d[ií]as|3 ?day|studio|est[uú]dio|m[aá]quina|\bkit\b|e-?book|token|certificad|ambassador|embaj|embaix/i;
+  /add-?on|one-?time|downsell|pagamento [uú]nico|pago [uú]nico|single payment|premium|freelanc|ai ?pack|\bpack\b|combo|desaf|challenge|reto\b|3 ?d[ií]as|3 ?day|studio|est[uú]dio|m[aá]quina|\bkit\b|e-?book|token|certificad|ambassador|embaj|embaix/i;
 /** Assinatura: só os nomes conhecidos. Nome novo vira "unknown" e o caso fica com a equipe. */
-const SUBSCRIPTION_RE = /^educly(\.app)?([ .](suscripci[oó]n|subscription|assinatura|abonnement|abonnement mensuel|abo))?$/i;
+const SUBSCRIPTION_RE =
+  /^(educly(\.app)?([ .\-]+(suscripci[oó]n|subscription|assinatura|abonnement( mensuel)?|abo))?|cart recovery \d+h\b.*|intensivo educly\b.*|initial offer\b.*|trial \d+m\b.*)$|\bmensal\b/i;
 
 export function paymentKind(p: Pick<PanelPayment, 'product'>): PaymentKind {
   const name = p.product.trim();
@@ -31,7 +32,7 @@ export function paymentKind(p: Pick<PanelPayment, 'product'>): PaymentKind {
 
 export function subscriptionStatus(panel: PanelData): SubscriptionStatus {
   const s = (panel.status ?? '').toLowerCase();
-  if (/cancel/.test(s)) return 'cancelled';
+  if (/cancel|inactiv|inativ/.test(s)) return 'cancelled';
   if (/past_due|atras|venc|delayed|overdue|unpaid|grace/.test(s)) return 'past_due';
   if (panel.scheduledCancelUntil) return 'scheduled';
   if (/^(active|ativa|trialing|trial)$/.test(s)) return 'active';

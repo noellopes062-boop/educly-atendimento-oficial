@@ -143,7 +143,23 @@ const STATUS_TAG_RE = /^(cancelamento agendado|assinatura encerrada|aceitou (pau
 const CANCEL_LINK_TTL_MS = 7 * 24 * 3_600_000;
 
 /** "Re: Cancel" também é pedido do cliente: o assunto com palavra de risco conta sempre. */
-const RISKY_SUBJECT = ['refund', 'cancel', 'legal', 'fraud', 'dispute', 'charge'] as const;
+const RISKY_SUBJECT = ['crisis', 'refund', 'cancel', 'legal', 'fraud', 'dispute', 'charge'] as const;
+
+/** Remetentes automáticos/sistema que nunca devem receber resposta (evita loop de bot). */
+const SYSTEM_SENDER_RE = /mailer-daemon|postmaster|no-?reply|noreply|donotreply|do-not-reply|bounce|autoreply|auto-reply|trustpilot/i;
+
+/** Aviso automático neutro (fim de semana/fora de horário ou CPA simples) que não caracteriza atendimento iniciado. */
+const isNeutralAuto = (text: string): boolean =>
+  agentSaid('weekendOoo', text) ||
+  (text.trim().length < 260 &&
+    agentSaid('cpaPrompt', text) &&
+    !agentSaid('refusal', text) &&
+    !agentSaid('freeOffer', text) &&
+    !agentSaid('rsOffer', text) &&
+    !agentSaid('askedData', text) &&
+    !agentSaid('promised', text) &&
+    !agentSaid('cancelLink', text) &&
+    !agentSaid('doneRefund', text));
 
 /** Texto que falta responder, sem rodapés. */
 export const pendingOf = (s: ConversationSnapshot): string => stripBoilerplate(s.pendingText);
@@ -189,13 +205,22 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   const subjectIsOwn = isOwnSubject(ticket.subject);
   const agentMessages = s.messages.filter((m) => m.sender === 'agent');
   const lastAgent = agentMessages[agentMessages.length - 1];
-  const replied = agentMessages.length > 0;
+  const substantiveAgent = agentMessages.filter((m) => !isNeutralAuto(m.text));
+  const lastSubstantive = substantiveAgent[substantiveAgent.length - 1];
+  const replied = substantiveAgent.length > 0;
 
   const lang = normalizeLang(ticket.language);
 
+  /* 1.5. Crise emocional / risco de autoextermínio: prioridade máxima humana, antes de qualquer macro ou ignore. */
+  if (has('crisis', all)) return op('URGENTE — Crise emocional ou risco de autoextermínio: atendimento humano prioritário');
+
   /* 2. Não é para responder. */
-  if (/mailer-daemon|postmaster|no-?reply/i.test(ticket.email) || has('autoReply', `${ticket.subject}\n${pending}`)) {
-    return done('ignore', 'Resposta automática ou erro de entrega: finalizar sem responder');
+  if (
+    SYSTEM_SENDER_RE.test(ticket.email) ||
+    has('autoReply', `${ticket.subject}\n${pending}`) ||
+    (panel.state !== 'loaded' && has('helpdeskAuto', `${ticket.subject}\n${pending}`))
+  ) {
+    return done('ignore', 'Resposta automática, helpdesk externo ou erro de entrega: finalizar sem responder');
   }
   if (s.messages.some((m) => m.sender === 'client' && m.quotedOnly)) return op('A mensagem do cliente está só na citação: abrir e ler');
   if (s.pendingHasAttachment) return op('O cliente mandou anexo: precisa de alguém para abrir');
@@ -227,17 +252,19 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   /* 4. Histórico desta conversa. */
   const refund = has('refund', all);
   const loaded = panel.state === 'loaded';
+  const loadedFacts = loaded ? computeFacts(panel, now, vars.guaranteeDays) : null;
+  const endedAccount = loadedFacts?.status === 'cancelled' || loadedFacts?.status === 'scheduled';
   // Fluxo de retenção: houve oferta nossa (O1/O2/O3 ou RS) e o pedido é de reembolso com a compra na tela.
-  const offerMade = agentMessages.some((m) => agentSaid('freeOffer', m.text) || agentSaid('rsOffer', m.text));
+  const offerMade = substantiveAgent.some((m) => agentSaid('freeOffer', m.text) || agentSaid('rsOffer', m.text));
   const inRetention = offerMade && refund && loaded;
   if (offerMade && !inRetention) return op('Já houve oferta da equipe/Bot nesta conversa');
-  if (agentMessages.some((m) => agentSaid('doneRefund', m.text))) return op('Já houve reembolso confirmado nesta conversa');
-  if (lastAgent && agentSaid('askedData', lastAgent.text)) return op('A equipe pediu dados e o cliente respondeu: conferir');
-  if (lastAgent && agentSaid('promised', lastAgent.text)) return op('A equipe prometeu verificar: dar o retorno');
-  if (!inRetention && lastAgent?.by === 'human' && (!lastAgent.at || now.getTime() - lastAgent.at < 48 * HOUR)) {
-    return op(`Atendente conduzindo o caso (${lastAgent.author || 'equipe'}, menos de 48 h)`);
+  if (substantiveAgent.some((m) => agentSaid('doneRefund', m.text))) return op('Já houve reembolso confirmado nesta conversa');
+  if (lastSubstantive && agentSaid('askedData', lastSubstantive.text)) return op('A equipe pediu dados e o cliente respondeu: conferir');
+  if (lastSubstantive && agentSaid('promised', lastSubstantive.text)) return op('A equipe prometeu verificar: dar o retorno');
+  if (!inRetention && lastSubstantive?.by === 'human' && (!lastSubstantive.at || now.getTime() - lastSubstantive.at < 48 * HOUR)) {
+    return op(`Atendente conduzindo o caso (${lastSubstantive.author || 'equipe'}, menos de 48 h)`);
   }
-  if (agentMessages.length >= 3) return op('Conversa longa (3 ou mais respostas nossas)');
+  if (substantiveAgent.length >= 3) return op('Conversa longa (3 ou mais respostas nossas)');
 
   const cancel = has('cancel', all);
   const charge = has('charge', all);
@@ -246,12 +273,12 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   const cancelledBefore = has('cancelledBefore', all);
   const notMe = has('notMe', all);
 
-  if (!inRetention && replied && agentMessages.some((m) => agentSaid('refusal', m.text)) && (money || vulnerable)) {
+  if (!inRetention && replied && substantiveAgent.some((m) => agentSaid('refusal', m.text)) && (money || vulnerable)) {
     return op('Já recebeu a recusa/explicação e insiste');
   }
-  // Já mandamos o link de cancelamento e ele pede para cancelar de novo: a conta decide (avisa que o link já foi).
-  const linkInConversation = agentMessages.some((m) => agentSaid('cancelLink', m.text));
-  if (!inRetention && replied && (refund || cancel) && !(cancel && !refund && linkInConversation)) {
+  // Já mandamos o link de cancelamento ou a conta já está cancelada/agendada: permite confirmar (LINK_SENT ou C3).
+  const linkInConversation = substantiveAgent.some((m) => agentSaid('cancelLink', m.text));
+  if (!inRetention && replied && (refund || cancel) && !(cancel && !refund && (linkInConversation || endedAccount))) {
     return op('Pedido de cancelamento/reembolso com resposta nossa antes: ler o histórico');
   }
   // Com a compra na tela, quem decide é a situação da conta (triageAccount).
@@ -270,7 +297,7 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   /* 6. Vazio ou só saudação: pergunta como ajudar. */
   const subjectIsNoise = (!subjectIsOwn && !RISKY_SUBJECT.some((k) => has(k, ticket.subject))) || isEmptyText(ticket.subject) || isGreetingOnly(ticket.subject.replace(/@|\./g, ' ')) || /^\(sem assunto\)$/i.test(ticket.subject);
   if ((isEmptyText(pending) || isGreetingOnly(pending)) && subjectIsNoise) {
-    if (replied) return op('Mensagem vazia ou só saudação depois de resposta nossa');
+    if (agentMessages.length > 0) return op('Mensagem vazia ou só saudação depois de resposta nossa');
     // Conta com problema: nem um "em que podemos ajudar?" sai sozinho (o caso precisa de alguém de qualquer jeito).
     const risk = panel.state === 'loaded' ? accountRisk(s, now, vars.guaranteeDays) : null;
     if (risk) return op(risk);
@@ -317,10 +344,14 @@ function withCancelLink(s: ConversationSnapshot, reason: string, caseId: CaseId,
 }
 
 /** Reembolso dentro dos 14 dias: oferta conforme o que comprou (O1/O2/O3), depois a RS; aceite e resposta à RS = equipe. */
-function retention(s: ConversationSnapshot, addons: PanelPayment[]): TriageResult {
+function retention(s: ConversationSnapshot, addons: PanelPayment[], status: ReturnType<typeof computeFacts>['status']): TriageResult {
   const agent = s.messages.filter((m) => m.sender === 'agent');
   if (agent.some((m) => agentSaid('rsOffer', m.text))) return done('operator', 'Respondeu à oferta de 60% (RS): equipe processa ou analisa');
   if (agent.some((m) => agentSaid('freeOffer', m.text))) return done('ai', 'Resposta à oferta grátis: recusou → RS; aceitou ou não ficou claro → equipe', ['RS']);
+  // Paddle e FunnelFox não permitem adiar (+3 meses grátis) em assinatura já cancelada ou com cancelamento agendado.
+  if (status === 'cancelled' || status === 'scheduled') {
+    return done('operator', 'Reembolso dentro do prazo com assinatura já cancelada/agendada: não oferecer +3 meses grátis (equipe)');
+  }
   const owns = (re: RegExp) => addons.some((p) => re.test(p.product));
   const id: CaseId = owns(/combo/i) || (owns(/premium|freelanc/i) && owns(/ai ?pack/i)) ? 'O3' : owns(/premium|freelanc/i) ? 'O2' : 'O1';
   return done('template', `Reembolso dentro dos 14 dias: oferta ${id}`, [id]);
@@ -328,6 +359,8 @@ function retention(s: ConversationSnapshot, addons: PanelPayment[]): TriageResul
 
 /** Perguntas frequentes sobre o produto: valem com e sem compra. */
 const FAQ: CaseId[] = ['APP', 'DURATION', 'CERT', 'LIVE'];
+/** Perguntas puramente informacionais sobre o produto (não dependem de status financeiro da conta). */
+const PURE_INFO_CASES: CaseId[] = ['APP', 'DURATION', 'CERT', 'LIVE', 'LANGS', 'LANG_PLATFORM', 'HOW', 'ABOUT', 'CONTACT', 'COUNTRY', 'METHODS'];
 
 /** Sem compra com este e-mail (lead ou compra em outro e-mail). */
 function triageNotFound(
@@ -348,20 +381,32 @@ function triageNotFound(
   return done('ai', '', [...(first.length ? (['ABOUT'] as CaseId[]) : []), ...FAQ, 'HOW', 'METHODS', 'CONTACT', 'LANGS', 'PRICE', 'COUNTRY', 'INFO', 'PAY', 'N10', 'REM', 'NOPURCHASE', 'JOB', 'VUL', 'HELP', ...first]);
 }
 
-/** Situação da conta que pede pessoa, seja qual for a mensagem. */
-function accountRisk(s: ConversationSnapshot, now: Date, guaranteeDays: number): string | null {
+/** Risco estrutural da conta: bloqueia qualquer resposta, seja qual for a mensagem. */
+function hardAccountRisk(s: ConversationSnapshot, now: Date, guaranteeDays: number): string | null {
   const { panel, ticket } = s;
   const facts = computeFacts(panel, now, guaranteeDays);
   if (panel.accountEmail && panel.accountEmail !== ticket.email) return `A conta do cartão é de outro e-mail (${panel.accountEmail})`;
   if (panel.hiddenPayments > 0) return 'Há pagamentos escondidos ("ver mais") que não deu para ler';
-  if (facts.multipleSubscriptions) return 'Mais de uma assinatura viva: decidir qual';
   if (facts.hasDispute) return 'Cobrança em disputa/chargeback no cartão';
+  if (!panel.payments.length) return 'Conta sem pagamentos na tela';
+  return null;
+}
+
+/** Risco financeiro/cadastral da conta: bloqueia assuntos de cobrança/cancelamento/reembolso, mas não impede FAQs puras. */
+function financialAccountRisk(s: ConversationSnapshot, now: Date, guaranteeDays: number): string | null {
+  const { panel } = s;
+  const facts = computeFacts(panel, now, guaranteeDays);
+  if (facts.multipleSubscriptions) return 'Mais de uma assinatura viva: decidir qual';
   if (facts.hasRefund) return 'Já há reembolso nesta conta: conferir antes de responder';
   if (facts.unknownPayments.length) return `Produto desconhecido no cartão: ${facts.unknownPayments[0].product}`;
   if (facts.possibleDuplicate) return 'Duas cobranças da assinatura muito próximas: possível duplicidade';
   if (facts.status === 'unknown') return `Situação da assinatura não reconhecida (${panel.status || 'vazia'})`;
-  if (!panel.payments.length) return 'Conta sem pagamentos na tela';
   return null;
+}
+
+/** Situação da conta que pede pessoa (estrutural ou financeira). */
+function accountRisk(s: ConversationSnapshot, now: Date, guaranteeDays: number): string | null {
+  return hardAccountRisk(s, now, guaranteeDays) ?? financialAccountRisk(s, now, guaranteeDays);
 }
 
 /** Com compra na tela. */
@@ -376,8 +421,27 @@ function triageAccount(
   const facts = computeFacts(panel, now, guaranteeDays);
   const op = (reason: string) => done('operator', reason);
 
-  const risk = accountRisk(s, now, guaranteeDays);
-  if (risk) return op(risk);
+  const hardRisk = hardAccountRisk(s, now, guaranteeDays);
+  if (hardRisk) return op(hardRisk);
+
+  const finRisk = financialAccountRisk(s, now, guaranteeDays);
+  const touchesAccountOrMoney =
+    f.refund ||
+    f.cancel ||
+    f.charge ||
+    f.notMe ||
+    f.cancelledBefore ||
+    f.vulnerable ||
+    has('charged', f.all) ||
+    has('bonus', f.all) ||
+    has('bonus', s.ticket.subject) ||
+    has('unsubscribe', f.all) ||
+    has('notInterested', f.all);
+  if (finRisk) {
+    if (touchesAccountOrMoney) return op(finRisk);
+    // Conta com alerta financeiro, mas cliente fez pergunta puramente informacional sobre o produto: libera apenas FAQs puras.
+    return done('ai', '', PURE_INFO_CASES);
+  }
 
   const ended = facts.status === 'cancelled' || facts.status === 'scheduled';
   const active = facts.status === 'active';
@@ -385,11 +449,12 @@ function triageAccount(
 
   if (f.refund) {
     if (f.vulnerable) return op('Reembolso com cliente em situação vulnerável');
-    if (has('optional', f.all)) return op('Reembolso de pacote avulso: decisão da equipe');
+    const hasAddons = facts.addonPayments.length > 0 || facts.unknownPayments.length > 0;
+    if (has('optionalNamed', f.all) || (hasAddons && has('optional', f.all))) return op('Reembolso de pacote avulso: decisão da equipe');
     if (pastDue) return op('Reembolso com pagamento em atraso: conferir');
     if (facts.withinGuarantee === null) return op('Sem a data da 1ª compra: não dá para saber se está no prazo');
     // 1. Compra inicial dentro dos 14 dias: retenção (O1/O2/O3 → RS → equipe).
-    if (facts.withinGuarantee) return retention(s, facts.addonPayments);
+    if (facts.withinGuarantee) return retention(s, facts.addonPayments, facts.status);
     if (f.inRetention) return op('Já houve oferta nesta conversa e o prazo passou: equipe decide');
     if (facts.addonPayments.some((p) => recent(p.date, now, guaranteeDays))) return op(`Há pacote avulso comprado há menos de ${guaranteeDays + 1} dias`);
     // 3. Renovação: não reembolsável + link de cancelamento se ainda está ativa.

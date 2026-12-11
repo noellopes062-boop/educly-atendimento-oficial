@@ -492,19 +492,19 @@ const FIXED: Partial<Record<CaseId, Texts>> = {
   RS: {
     es: [
       'Gracias por tu respuesta. Lamentamos que la primera propuesta no haya cumplido tus expectativas.',
-      'Después de revisar tu caso, queremos ofrecerte una segunda alternativa excepcional: un reembolso del {RS_PERCENT}% del valor pagado, al mismo método de pago que utilizaste. Según tu banco, puede tardar de {RS_BANK_MIN} a {RS_BANK_MAX} días hábiles en reflejarse.',
+      'Después de revisar tu caso, queremos ofrecerte una segunda alternativa excepcional: un reembolso del {RS_PERCENT}% del valor pagado, al mismo método de pago que utilizaste. Según tu banco, puede tardar de {RS_BANK_MIN} a {RS_BANK_MAX} días hábiles en reflejarse (en algunos casos puede llegar hasta {RS_BANK_LIMIT} días).',
       'Además, mantendrás tu acceso a la plataforma, los cursos, los materiales y los recursos hasta el final del período que ya pagaste.',
       '¿Podrías confirmarnos si aceptas el reembolso del {RS_PERCENT}%?',
     ],
     en: [
       "Thank you for your reply. We're sorry the first proposal didn't meet your expectations.",
-      "After reviewing your case, we'd like to offer you a second, exceptional alternative: a {RS_PERCENT}% refund of the amount paid, returned to the same payment method you used. Depending on your bank, it may take {RS_BANK_MIN} to {RS_BANK_MAX} business days to appear.",
+      "After reviewing your case, we'd like to offer you a second, exceptional alternative: a {RS_PERCENT}% refund of the amount paid, returned to the same payment method you used. Depending on your bank, it may take {RS_BANK_MIN} to {RS_BANK_MAX} business days to appear (in some cases it may take up to {RS_BANK_LIMIT} days).",
       'You will also keep your access to the platform, courses, materials and resources until the end of the period you have already paid for.',
       'Could you confirm that you accept the {RS_PERCENT}% refund?',
     ],
     fr: [
       "Merci pour ta réponse. Nous sommes désolés que la première proposition n'ait pas répondu à tes attentes.",
-      "Après avoir étudié ton cas, nous souhaitons te proposer une deuxième alternative exceptionnelle : un remboursement de {RS_PERCENT} % du montant payé, sur le même moyen de paiement que celui que tu as utilisé. Selon ta banque, le délai peut être de {RS_BANK_MIN} à {RS_BANK_MAX} jours ouvrés.",
+      "Après avoir étudié ton cas, nous souhaitons te proposer une deuxième alternative exceptionnelle : un remboursement de {RS_PERCENT} % du montant payé, sur le même moyen de paiement que celui que tu as utilisé. Selon ta banque, le délai peut être de {RS_BANK_MIN} à {RS_BANK_MAX} jours ouvrés (dans certains cas, cela peut prendre jusqu'à {RS_BANK_LIMIT} jours).",
       "Tu conserveras également ton accès à la plateforme, aux cours, aux supports et aux ressources jusqu'à la fin de la période déjà payée.",
       'Peux-tu nous confirmer que tu acceptes le remboursement de {RS_PERCENT} % ?',
     ],
@@ -755,7 +755,19 @@ export function renderCase(
   const extra = s.ticket.email ? { EMAIL: s.ticket.email } : undefined;
 
   const fixed = isFullLang(lang) ? FIXED[id]?.[lang] : extraFixedText(id, lang as ExtraLang);
-  if (fixed) return override ? join(vars, lang, extra, override) : join(vars, lang, extra, ...fixed);
+  if (fixed) {
+    if (override) return join(vars, lang, extra, override);
+    if (id === 'C3' && isFullLang(lang) && s.panel.scheduledCancelUntil) {
+      const until = formatDate(s.panel.scheduledCancelUntil, lang);
+      const accessSentence = {
+        es: `Mantendrás tu acceso a la plataforma hasta el ${until}.`,
+        en: `You will keep access to the platform until ${until}.`,
+        fr: `Tu conserveras l'accès à la plateforme jusqu'au ${until}.`,
+      }[lang];
+      return join(vars, lang, extra, fixed[0], accessSentence, ...fixed.slice(1));
+    }
+    return join(vars, lang, extra, ...fixed);
+  }
   const bought = s.panel.state === 'loaded';
 
   if (id === 'ACCESS') {

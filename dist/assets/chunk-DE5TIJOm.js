@@ -1,4 +1,4 @@
-import{D as e}from"./chunk-BVSWyaYr.js";import{A as t}from"./options-DJmgdpd2.js";function o(a=e){return`- ${a.brand} é um curso em linha, pago, para aprender a usar Inteligência Artificial. Suscripción/assinatura mensal que se renova sozinha a cada ${a.billingCycleDays} dias até ser cancelada. NÃO é grátis.
+import{D as e}from"./chunk-G99XNsIx.js";import{A as t}from"./options-D4NyJete.js";function o(a=e){return`- ${a.brand} é um curso em linha, pago, para aprender a usar Inteligência Artificial. Suscripción/assinatura mensal que se renova sozinha a cada ${a.billingCycleDays} dias até ser cancelada. NÃO é grátis.
 - 100% digital: sem envio físico. Atendimento só por e-mail (sem telefone e sem WhatsApp). Funciona em qualquer país.
 - Trilha principal: ${a.pathDays} dias, cerca de ${a.dailyMinutes} minutos por dia, no ritmo do aluno, sem experiência prévia. A trilha de ${a.pathDays} dias não limita a assinatura, que continua mensal.
 - 4 módulos e 7 trilhas (Gemini, ChatGPT, DeepSeek, Lovable, Midjourney...). Vários idiomas na plataforma, entre eles espanhol, francês, inglês, português e alemão (troca nas configurações).

@@ -206,9 +206,9 @@ describe('v5.1: fluxo de reembolso, encerramento e dúvidas — textos limpos no
     }
   }
 
-  it('O1: preço do Premium por idioma (US$ 29 em espanhol, US$ 39 em inglês e francês)', () => {
+  it('O1: preço do Premium alinhado ao /OS+Premium do PVendas (US$ 39 / total US$ 420 em todos os idiomas)', () => {
     const s = snap(msg.refund.es, { panel: recent(), t: at('es') });
-    expect(renderCase('O1', 'es', s, NOW)).toContain('Valor total: US$ 410');
+    expect(renderCase('O1', 'es', s, NOW)).toContain('Valor total: US$ 420');
     expect(renderCase('O1', 'en', s, NOW)).toContain('Total value: US$ 420');
     expect(renderCase('O1', 'fr', s, NOW)).toContain('Valeur totale : US$ 420');
   });
