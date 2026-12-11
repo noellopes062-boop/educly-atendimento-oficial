@@ -1,0 +1,667 @@
+import { normalizeText } from './utils';
+
+/**
+ * Sinais do texto (es/en/fr/pt), sem IA. Os padrões rodam no texto normalizado: minúsculo e sem acento.
+ * Sinal de risco sobrando = caso da equipe; é de propósito (falha fechada).
+ */
+
+/* ---------- limpeza ---------- */
+
+const BOILERPLATE_LINE_RE =
+  /^(\(sem conte[uú]do\)|\(no content\)|(sent from (my|yahoo|outlook|mail)|sent with|enviado (desde|con|de|do) (mi|meu|yahoo|outlook|gmail|samsung)?|envoy[eé] (de|depuis) (mon|ma)|get outlook for|obt[eé]n(er)? outlook|obter o outlook|t[eé]l[eé]charger outlook|yahoo mail|libre de virus|virus-free|null|undefined)\b)/i;
+
+/** Onde começa a citação colada no corpo ("El lun... escribió:", "On ... wrote:", "Mensaje original"). */
+const QUOTE_RE =
+  /\n?\s*(-{2,}\s*(original message|mensaje original|message d'origine|mensagem original|forwarded message|mensaje reenviado)|(el|on|le|em)\s[^\n]{4,120}\n?[^\n]{0,80}(escribi[oó]|wrote|a [eé]crit|escreveu)\s*:|(de|from)\s*:\s[^\n]{0,80}educly[^\n]*\n)/i;
+
+/**
+ * Corta o NOSSO e-mail citado. Não corta quando a citação é do próprio cliente (o pedido dele está lá dentro) nem
+ * quando antes dela não sobra texto.
+ */
+export function stripQuoted(text: string): string {
+  const m = text.match(QUOTE_RE);
+  if (!m || m.index === undefined || m.index <= 0) return text;
+  const header = text.slice(m.index, m.index + m[0].length + 160);
+  if (!/educly/i.test(header)) return text;
+  const head = text.slice(0, m.index).trim();
+  const useful = head.split('\n').filter((line) => line.trim() && !BOILERPLATE_LINE_RE.test(line.trim()));
+  return useful.length ? head : text;
+}
+
+/** Tira citação colada, "Enviado desde mi iPhone", "(sem conteúdo)" e afins. */
+export function stripBoilerplate(text: string): string {
+  return stripQuoted(text)
+    .split('\n')
+    .filter((line) => !BOILERPLATE_LINE_RE.test(line.trim()))
+    .join('\n')
+    .trim();
+}
+
+const REPLY_PREFIX_RE = /^\s*(re|rv|fw|fwd|aw|tr|ref|res|enc)\s*(\[\d+\])?\s*:/i;
+const FORWARD_PREFIX_RE = /^\s*(fw|fwd|rv|tr|enc)\s*:/i;
+
+/** O assunto foi escrito pelo cliente (não é "Re:" de um e-mail nosso)? */
+export const isOwnSubject = (subject: string): boolean => Boolean(subject.trim()) && !REPLY_PREFIX_RE.test(subject);
+export const isForwardSubject = (subject: string): boolean => FORWARD_PREFIX_RE.test(subject);
+
+/* ---------- palavras soltas ---------- */
+
+const tokens = (text: string): string[] => normalizeText(text).match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
+
+const GREETING = new Set(
+  [
+    'hola ola holi hello hi hey hii helo bonjour salut bonsoir coucou alo buenas buenos buena buen dias dia tardes tarde noches noche good morning afternoon evening night day saludos cordial cordiales un una cordialmente como estan esta estas que tal how are you todo bien equipo educly team support soporte estimados estimado senores senor dear sir madam contact app com ayuda help',
+    // Italiano, Alemão, Polonês
+    'ciao salve buongiorno buonasera buonanotte hallo guten morgen tag abend servus moin grusse czesc witam dzien dobry dobry wieczor hej pomoc hilfe aiuto',
+    // Hindi, Japonês, Tailandês, Coreano
+    'नमस्ते नमस्कार हेलो हाय हैलो प्रणाम こんにちは こんばんは おはよう おはようございます もしもし สวัสดี สวัสดีครับ สวัสดีค่ะ หวัดดี 안녕하세요 안녕 안녕하십니까 반갑습니다',
+  ]
+    .join(' ')
+    .split(' '),
+);
+const COURTESY_CORE = new Set(
+  [
+    'gracias thanks thank thx ty merci obrigado obrigada ok okay okey okis vale perfecto perfect listo entendido understood dacuerdo acuerdo accord excelente genial super amen bendiciones',
+    // Italiano, Alemão, Polonês
+    'grazie mille perfetto capito daccordo danke dankeschon vielen dank perfekt verstanden alles klar dziekuje dzieki dziekujemy super swietnie rozumiem dobrze jasne',
+    // Hindi, Japonês, Tailandês, Coreano
+    'धन्यवाद शुक्रिया थैंक्यू थैंक्स ठीक समझ ありがとう ありがとうございます ありがとうございました 感謝 了解 わかりました 承知しました ขอบคุณ ขอบคุณครับ ขอบคุณค่ะ ขอบคุณมาก ขอบคุณมากครับ ขอบคุณมากค่ะ โอเค รับทราบ เข้าใจแล้ว 감사합니다 감사해요 고맙습니다 고마워요 알겠습니다 알겠어요 네 감사',
+  ]
+    .join(' ')
+    .split(' '),
+);
+const COURTESY = new Set([
+  ...COURTESY_CORE,
+  ...GREETING,
+  ...[
+    'muchas muchisimas mil muy amable amables very much so many a lot great good got it beaucoup bien igualmente feliz bueno por todo toda la el los las su sus tu tus de nada para y the for your reply response answer atencion respuesta informacion info information favor lo le les d dios los bendiga god bless pour votre reponse et pero me parece nice cool si claro',
+    // Italiano, Alemão, Polonês
+    'molto tante per la risposta aiuto gentile sehr fur die antwort hilfe freundlich za odpowiedz pomoc bardzo prosze',
+    // Hindi, Japonês, Tailandês, Coreano
+    'बहुत आपका आपकी मदद के लिए है जी ครับ ค่ะ มาก เลย นะครับ นะคะ 정말 너무 대단히 답변 도움',
+  ]
+    .join(' ')
+    .split(' '),
+]);
+
+const EMOJI_ONLY_RE = /^[\s\p{Extended_Pictographic}‍️\u{1f3fb}-\u{1f3ff}.!,]+$/u;
+
+export function isEmptyText(text: string): boolean {
+  return !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(stripBoilerplate(text));
+}
+
+export function isGreetingOnly(text: string): boolean {
+  const t = tokens(stripBoilerplate(text));
+  return t.length > 0 && t.length <= 9 && t.every((w) => GREETING.has(w));
+}
+
+export function isThanksOrReaction(text: string): boolean {
+  const body = stripBoilerplate(text);
+  if (!body) return false;
+  if (EMOJI_ONLY_RE.test(body)) return true;
+  if (/\b(reacciono (a|con|al)|reacted to|a reagi|reagiu a|liked (a|your) message)\b/.test(normalizeText(body))) return true;
+  if (body.includes('?') || body.includes('¿')) return false;
+  const t = tokens(body);
+  return t.length > 0 && t.length <= 14 && t.some((w) => COURTESY_CORE.has(w)) && t.every((w) => COURTESY.has(w));
+}
+
+/* ---------- padrões ---------- */
+
+const re = (...parts: string[]): RegExp => new RegExp(parts.join('|'));
+
+const PATTERNS = {
+  /** Resposta automática, erro de entrega. */
+  autoReply: re(
+    'out of (the )?office',
+    'automatic reply',
+    'auto-?reply',
+    'respuesta automatica',
+    'fuera de (la )?oficina',
+    'reponse automatique',
+    'resposta automatica',
+    'mailer-daemon',
+    'delivery (status|has failed|failure)',
+    'undeliverable',
+    'undelivered',
+    'address not found',
+    'mail delivery',
+    'postmaster',
+    'message blocked',
+    'risposta automatica',
+    'fuori ufficio',
+    'automatische antwort',
+    'abwesenheitsnotiz',
+    'odpowiedz automatyczna',
+    '自動返信',
+    '자동 응답',
+    'ตอบกลับอัตโนมัติ',
+    'स्वचालित उत्तर',
+  ),
+  unsubscribe: re(
+    '^(stop[.! ]*)+$',
+    'stop (sending|emailing|mailing|contacting|messaging|texting|bothering)',
+    '\\bunsubscribe\\b',
+    '(no|ya no|nunca) (me )?(envie|mande|escriba|manden|envien|escriban)',
+    'dejen de (enviar|mandar|escribir|molestar)',
+    'remove me',
+    'take me off',
+    'no quiero (recibir )?mas (correo|mensaje|email|informacion)',
+    "ne m'?(envoyez|ecrivez) plus",
+    'arretez (de|les)',
+    'desinscri',
+    'se desabonner',
+    'borr(ar|en|e|enme)me de',
+    'baja de (la|su|sus) (lista|correo)',
+    'disiscriv',
+    'non inviatemi piu',
+    'abmeld',
+    'keine e-?mails? mehr',
+    'wypisz mnie',
+    'nie wysylaj',
+    '配信停止',
+    'メールを止め',
+    '수신 거부',
+    'ยกเลิกการรับอีเมล',
+    'अनसब्सक्राइब',
+  ),
+  notInterested: re(
+    'no (me )?interes',
+    'not interested',
+    'pas interess',
+    '^no,? gracias',
+    '^no,? thank',
+    'no thanks',
+    'non,? merci',
+    'no (lo )?quiero (nada|esto|seguir|continuar|(el |un |ningun |ninguna )?(curso|plan|suscripcion))',
+    'ya no (lo |la )?quiero',
+    "(do not|don'?t|dont) want (it|this|anything)",
+    'je ne veux (pas|plus)',
+    'non mi interessa',
+    'non sono interessat',
+    'kein interesse',
+    'nicht interessiert',
+    'nie interesuje mnie',
+    'nie jestem zainteresowan',
+    '興味がない|興味ありません',
+    '관심 없',
+    'ไม่สนใจ',
+    'दिलचस्पी नहीं',
+  ),
+  legal: re(
+    'abogad',
+    'lawyer',
+    'attorney',
+    'legal (action|advice|counsel|team)',
+    'accion(es)? legal',
+    'avocat',
+    'advogad',
+    'demandar',
+    'demanda (legal|judicial|penal|colectiva)',
+    '(los|les|voy a|vamos a) demand',
+    'lawsuit',
+    'class action',
+    '\\bsue\\b',
+    '\\bsuing\\b',
+    'polic(ia|e)',
+    'procon',
+    'profeco',
+    'indecopi',
+    'sernac',
+    'condusef',
+    'consumer (protection|affairs|rights|agency)',
+    '(proteccion|defensa) (al|del) consumidor',
+    'superintendencia',
+    '\\bftc\\b',
+    '\\bbbb\\b',
+    'better business',
+    'reclame ?aqui',
+    'ombudsman',
+    'signal ?conso',
+    'dgccrf',
+    'denunci',
+    'report you',
+    'reportar',
+    'los reporto',
+    'fiscal(ia)?\\b',
+    'tribunal',
+    'justicia',
+    'juez',
+    '\\bpress\\b',
+    'prensa',
+    'redes sociales',
+    'social media',
+    'hacer publico',
+    'go public',
+    'mala resena',
+    'bad review',
+    'avvocat|polizia|carabinieri|codacons|garante',
+    'anwalt|rechtsanwalt|polizei|anzeige|verbraucherschutz|gericht',
+    'prawnik|adwokat|policja|uokik|prokurat|rzecznik konsument',
+    '弁護士|警察|消費者センター|訴訟|通報',
+    '변호사|경찰|고소|신고|소비자원',
+    'ทนาย|ตำรวจ|แจ้งความ|ฟ้องร้อง|สคบ',
+    'वकील|पुलिस|कानूनी|अदालत|शिकायत दर्ज',
+  ),
+  dispute: re(
+    'chargeback',
+    'charge ?back',
+    'contracargo',
+    'disput',
+    'mi banco',
+    'my bank',
+    'ma banque',
+    'meu banco',
+    '(al|el|con el|en el|the|la) (banco|bank|banque)',
+    'contest(er|ation|ar)\\b',
+    'faire opposition',
+    'mia banca|la banca|contestazione',
+    'meine bank|ruckbuchung|zuruckbuch',
+    'moj bank|banku|reklamacj',
+    '銀行|チャージバック|異議申し立て',
+    '은행|지불거절|이의 제기',
+    'ธนาคาร|ปฏิเสธรายการ|ดึงเงินคืน',
+    'मेरा बैंक|बैंक में|चार्जबैक',
+  ),
+  fraud: re(
+    'estafa',
+    'estafad',
+    'fraude?\\b',
+    'fraudul',
+    '\\bscam',
+    'arnaqu',
+    'escroc',
+    'escroqu',
+    '\\brob(o|ar|aron|ando|aste|ado|an)\\b',
+    'ladron',
+    'thie(f|ves)',
+    'stole|steal|stealing',
+    'robb(ed|ing)',
+    'engan(o|ar|ando|aron|ad)',
+    'deceiv',
+    'misleading',
+    'tromp(e|er|erie)',
+    'phishing',
+    'hacke',
+    'pirami',
+    'mentir',
+    '\\blie[sd]?\\b|\\blying\\b',
+    'truffa|frode|rubat|ingann',
+    'betrug|betruger|abzocke|gestohlen',
+    'oszustw|oszust|kradziez|ukrad',
+    '詐欺|不正請求|騙',
+    '사기|도둑|속였|부정 결제',
+    'หลอกลวง|โกง|มิจฉาชีพ',
+    'धोखाधड़ी|ठगी|स्कैम|फ्रॉड',
+  ),
+  notMe: re(
+    '(no|nunca|jamas) (lo |la |he |les )?(autoric|solicit|compre|contrat|hice (esa|esta|ningun|la)|realice|acept|suscrib|di (mi )?(permiso|autoriz))',
+    'sin (mi )?(autorizacion|consentimiento|permiso|autorizar)',
+    'without (my )?(authorization|authorisation|consent|permission|approval)',
+    "(did not|didn'?t|didnt|never|not) (authori[sz]e|sign(ed)? up|subscribe|agree|order|purchase|buy|approve|consent)",
+    'unauthori[sz]ed',
+    "(n'ai|je n'ai) (pas|jamais) (autoris|souscri|achet|command|accept)",
+    'sans mon (accord|autorisation|consentement)',
+    '(usaron|utilizaron|clonaron|used|stole) (mi|my) (tarjeta|card)',
+    'identity theft|robo de identidad',
+    'equivocacion|por error|by mistake|accident|par erreur|sin querer',
+    // "não reconheço a cobrança": com a compra na tela, a resposta é explicar as transações
+    '(no|desconozco|no lo) (re)?conozco',
+    'desconozco',
+    "(do not|don'?t|dont|didn'?t) recogni[sz]e",
+    'unrecogni[sz]ed',
+    'ne reconnais',
+    'non ho (mai )?(autorizz|acquist|comprat|ordinat|sottoscritt)',
+    'non riconosco',
+    'nicht (autorisiert|bestellt|gekauft|abgeschlossen)',
+    'erkenne .{0,20}nicht',
+    'nie (autoryzowal|kupowal|zamawial|rozpoznaj)',
+    '覚えがない|注文していない|購入していない|承認していない',
+    '승인하지 않|구매하지 않|결제한 적이 없|모르는 결제',
+    'ไม่ได้สั่งซื้อ|ไม่ได้อนุญาต|ไม่ได้สมัคร|ไม่รู้จักรายการ',
+    'मैंने नहीं खरीदा|बिना अनुमति|अनधिकृत',
+  ),
+  cancelledBefore: re(
+    'ya (lo |la |le |les |yo |me |mi |habia |he |esta(ba)? )?(suscripcion )?(cancel(e|ado|ada|amos)|anul|di de baja|dado de baja)',
+    'cancele\\b',
+    '(habia|he|hemos|tengo) (ya )?cancelad',
+    "(i|we|i've|i have|had|have) (already )?cancel(l)?ed",
+    'already cancel',
+    'previously cancel',
+    'was (supposed to be )?cancel(l)?ed',
+    "j'ai (deja |bien |pourtant )?(annul|resili)",
+    'ete (annul|resili)',
+    '(pedi|solicite|he pedido|he solicitado|envie|mande) (la |una |el |mi )?(cancelacion|cancelar|baja|anulacion)',
+    '(asked|requested|emailed|wrote|tried).{0,25}cancel',
+    '(he |les )?(intentado|tratado|intente|trate) (de )?cancelar',
+    'no (me )?(deja|permite|puedo) cancelar',
+    "(can'?t|cannot|unable to) cancel",
+    'dem(a|e)nde.{0,20}(annul|resili)',
+    'ho gia (annull|cancell|disdett)',
+    'habe (bereits|schon) gekundigt',
+    'juz anulowal|juz zrezygnowal',
+    'すでに解約|解約したのに|キャンセルしたのに',
+    '이미 취소|이미 해지|취소했는데',
+    'ยกเลิกไปแล้ว|เคยยกเลิกแล้ว',
+    'पहले ही रद्द|पहले ही कैंसिल',
+  ),
+  asksHuman: re(
+    'habl(ar|en) con (una|un|alguna|alguien|algun)',
+    '(speak|talk) (to|with) (a|an|some|someone)',
+    'real person',
+    '\\bhuman\\b|\\bhumano\\b|\\bhumain\\b',
+    'call me',
+    'llam(a|e|en)me',
+    'parler (a|avec) (une|un|quelqu)',
+    'supervisor|manager|gerente|responsable',
+    'parlare con (un |una )?(operatore|persona)',
+    'mit einem (menschen|mitarbeiter)',
+    'porozmawiac z (czlowiekiem|konsultantem)',
+    'オペレーター|人間と話|担当者と',
+    '상담원|사람과 통화|담당자',
+    'คุยกับพนักงาน|เจ้าหน้าที่|คนจริง',
+    'इंसान से बात|असली व्यक्ति|एजेंट से बात',
+  ),
+  accountAction: re(
+    '(cambi|modific|actualiz|correg)\\w* (de |el |mi |la |mis |su )?(correo|email|e-mail|tarjeta|metodo|datos|nombre|cuenta)',
+    'change (my |the )?(e-?mail|card|payment method|name|account)',
+    'chang(er|ez) (mon |ma |d.|l.)?(e-?mail|adresse|carte)',
+    '(correo|email|e-mail|mail) (esta )?(equivocad|incorrect|mal |erroneo|err)',
+    '(wrong|incorrect|misspelled|different) e-?mail',
+    'me equivoque (de|en|con) (el |mi )?(correo|email)',
+    'paus(ar|e|en)\\b',
+    'pause (my|the)',
+    '(elimin|borr|suprim)\\w* (mi|mis|la|el|todos|toda) ?(cuenta|datos|informacion|registro|perfil|correo)',
+    '(delete|remove|erase) (my|the|all) (account|data|info|information|profile)',
+    'supprim(er|ez) (mon|mes|ma)',
+    'transfer(ir|encia)\\b',
+    'reactiv',
+    'extend|prorrog',
+    '(cambiare|modificare|eliminare|cancellare) (la mia |l.)?(email|e-mail|account|profilo)',
+    '(e-?mail|konto|daten) (andern|loschen)',
+    '(zmienic|usunac) (e-?mail|konto|dane)',
+    'メールアドレス変更|アカウント削除|退会処理',
+    '이메일 변경|계정 삭제|회원 탈퇴',
+    'เปลี่ยนอีเมล|ลบบัญชี',
+    'ईमेल बदल|खाता हटा',
+  ),
+  forwarded: re(
+    'forwarded message',
+    'mensaje reenviado',
+    'message transfere',
+    'mensagem encaminhada',
+    'begin forwarded',
+    'from: .{0,60}paddle',
+    'paddle\\.(com|net)',
+    'messaggio inoltrato|weitergeleitete nachricht|przekazana wiadomosc|転送されたメッセージ|전달된 메시지',
+  ),
+  refund: re(
+    'reembols',
+    'rembols',
+    'refund',
+    'rembours',
+    'estorn',
+    'erstatt',
+    'devol(u|v)',
+    'devuelv',
+    'devuelt',
+    'devolucion',
+    'money back',
+    'dinero de vuelta',
+    'reintegr',
+    'return (my|the) (money|payment|funds)',
+    '(quiero|regres\\w*|recuper\\w*|donde|devuel\\w*|mand\\w*) .{0,25}(mi|el|la) (dinero|plata)',
+    '(want|get|give|return|need|where).{0,25}my money',
+    '(rend|retour|recuper)\\w* .{0,20}(mon|l.)argent',
+    'give (it|me) back',
+    'rimbors',
+    'soldi indietro',
+    'ruckerstatt|geld zuruck',
+    'zwrot (pieniedzy|kosztow|oplat|srodkow)',
+    '返金|払い戻し',
+    '환불|돈을 돌려',
+    'คืนเงิน',
+    'रिफंड|पैसे वापस|रुपये वापस',
+  ),
+  cancel: re(
+    '\\bcancel',
+    '\\banul(a|e|o|ar|en|acion|ad)',
+    'annul',
+    'resili',
+    'dar(me|la|lo)? de baja',
+    'de baja',
+    'desuscri',
+    'unsubscribe',
+    'kundig',
+    '(no|ya no) (quiero|deseo|voy a) (continuar|seguir|renovar|mas)',
+    'stop (my |the |this )?(subscription|membership|payment|charg|billing)',
+    'terminate',
+    'end my (subscription|membership)',
+    'desactiv',
+    'no renov',
+    "(do not|don'?t) (want to )?(renew|continue)",
+    'desabonn',
+    '\\bdisdi(re|co|ciamo)|disdett',
+    'stornier|abbestell',
+    'rezygnacj|zrezygnow|wypowiedzeni',
+    '解約|キャンセル|退会',
+    '취소|해지|구독 중단',
+    'ยกเลิก',
+    'रद्द|कैंसिल',
+  ),
+  charge: re(
+    '\\bcobr',
+    '\\bcargo',
+    '\\bcargaron',
+    'charged?\\b|charges\\b|charging',
+    'debit',
+    'descont',
+    'descuent(o|an|a)\\b',
+    'prelev',
+    'ya pag(u|o)e?',
+    '\\bpague\\b',
+    'he pagado',
+    '\\bpaid\\b',
+    'i (made|sent) (a |the )?payment',
+    "j'ai paye",
+    'hice (el|un|mi) pago',
+    'realice (el|un|mi) pago',
+    'me (quitaron|sacaron|bajaron|retiraron)',
+    'extracto|bank statement|releve',
+    'transacc?i',
+    'addebit|pagato|estratto conto',
+    'abgebucht|abbuchung|belastet|bezahlt|kontoauszug',
+    'pobrano|obciazen|oplata|zaplacil|wyciag',
+    '請求|引き落とし|課金|支払いました|明細',
+    '결제되었|결제됐|청구|출금|지불했',
+    'หักเงิน|เรียกเก็บเงิน|จ่ายเงินแล้ว|ตัดเงิน',
+    'पैसे कट|शुल्क काटा|भुगतान किया|चार्ज किया',
+  ),
+  vulnerable: re(
+    'no (tengo|cuento con|dispongo|hay) .{0,25}(dinero|plata|trabajo|empleo|recurso|fondo|efectivo|como pagar|para pagar)',
+    'sin (dinero|trabajo|empleo|plata|recursos|ingresos|un peso)',
+    'desemplead',
+    'no (puedo|podre|podria) (pagar|costear|permitirme)',
+    'no me alcanza',
+    'no alcanza',
+    // "quiero mi dinero (de vuelta)" é pedido de reembolso, não falta de dinheiro
+    '(busc|necesit|quier|urge)\\w* .{0,20}(trabaj|emple|ingres|ganar|chamba)',
+    'conseguir (un )?(trabajo|empleo)',
+    'no (money|cash|job|income|funds)',
+    "(do not|don'?t|dont) have .{0,20}(money|cash|fund|job|income|any|enough)",
+    "(can'?t|cannot|can not|cant) afford",
+    'unemploy',
+    // "I want my money back" é pedido de reembolso, não falta de dinheiro
+    '(need|want|looking for|find) .{0,20}(job|work\\b|income|earn)',
+    'broke\\b',
+    'disab(led|ility)',
+    'social security',
+    'jubilad',
+    'pensionad|pensionista',
+    'discapac',
+    'enferm(o|a|edad)|cancer|hospital|cirug|operaci|depresi|tratamiento|medicin|medicament',
+    '\\bsick\\b|illness|surgery|medication',
+    'deud(a|as|or)',
+    '\\bdebts?\\b',
+    "pas (d'|de l'|assez d')?argent",
+    'pas les moyens',
+    'chomage',
+    'sans (emploi|travail|argent)',
+    '(cherche|besoin) .{0,15}(travail|emploi|argent)',
+    'malade|handicap|retraite',
+    'embaraz|pregnan|enceinte|viud|widow',
+    'anos de edad|soy (una )?(persona )?(mayor|adult)|tercera edad',
+    'situacion (dificil|economica)|crisis|humilde|pobre',
+    'prestado|prestamo|\\bloan\\b',
+    'non ho (soldi|lavoro)|senza lavoro|disoccupat|troppo caro|non posso permetter',
+    'kein geld|arbeitslos|zu teuer|kann es mir nicht leisten',
+    'nie mam pieniedzy|bezrobotn|za drogie|nie stac mnie',
+    'お金がない|お金がありません|無職|高すぎる|払えない',
+    '돈이 없|실직|너무 비싸|부담스럽',
+    'ไม่มีเงิน|ตกงาน|แพงเกินไป|จ่ายไม่ไหว',
+    'पैसे नहीं|बेरोजगार|बहुत महंगा|अफोर्ड नहीं',
+  ),
+  /** Fala de dinheiro que SAIU (cobraram, descontaram), não de "já paguei". */
+  charged: re(
+    '\\bcobr(aron|ado|ada|aste|an|ando|o)\\b',
+    'ancobrad|acobrad|me (han )?cobr',
+    '\\bcargaron',
+    'charged',
+    'charging',
+    'charges\\b',
+    'debit(ed|aron|ado)',
+    'descontaron|descontado|me descuentan',
+    'prelev',
+    'me (quitaron|sacaron|bajaron|retiraron)',
+    'rebaj(o|aron|ado)',
+    'addebitat|addebiti',
+    'abgebucht|belastet',
+    'pobrano|obciazon',
+    '請求され|引き落とされ|課金され',
+    '결제됐|결제되었|청구되',
+    'ถูกหักเงิน|ตัดเงิน|เรียกเก็บเงิน',
+    'पैसे काट|पैसे कटे|चार्ज लगा',
+  ),
+  /** Bônus ou presente: só a equipe sabe o que foi prometido e ativado. ("descuento" no extrato é cobrança, não bônus.) */
+  bonus: re('\\bbonus', '\\bbonos?\\b', 'bonif', 'regalo', '\\bgift', 'obsequio', 'cadeau', 'geschenk', 'prezent', '特典', 'プレゼント', '보너스', '선물', 'โบนัส', 'ของแถม', 'बोनस', 'उपहार'),
+  language: re(
+    'idioma',
+    'lenguaje',
+    'language',
+    'langue\\b',
+    '\\b(en|in|al?|to|want) (espanol|ingles|english|spanish|french|hindi)',
+    'en (francais|anglais|espagnol)',
+    'traduc',
+    'translat',
+    'hindi',
+    'lingua|italiano|sprache|deutsch|jezyk|polski|言語|日本語|언어|한국어|ภาษา|ภาษาไทย|भाषा|हिंदी|हिन्दी',
+  ),
+  /** Conta do app / oferta citada: o que só a equipe resolve. */
+  optional: re('premium', 'freelanc', 'ai ?pack', '\\bpack', 'combo', 'desaf', 'challenge', 'reto de', 'studio', 'estudio de', 'paquete', 'package', 'certificad.{0,20}(cobr|pag)', 'adicional', 'add-?on', 'extra'),
+  wantsToStart: re(
+    '(quiero|deseo|me gustaria|como (puedo )?|para) (empezar|iniciar|comenzar|inscrib|comprar|pagar|adquirir|entrar al curso|hacer el pago|activar)',
+    'como (pago|hago el pago|me inscribo|compro|empiezo|inicio)',
+    '(want|would like|how (do|can) i|ready) (to )?(start|begin|enrol|enroll|join|buy|purchase|pay|sign up)',
+    'i want it',
+    'how to (pay|start|join|buy)',
+    '(je veux|je voudrais|comment) (commencer|acheter|payer|m.inscrire)',
+    'formas? de pago',
+    'metodos? de pago',
+    'payment methods?',
+    'donde (pago|puedo pagar|me inscribo)',
+    'link de pago|enlace de pago|payment link',
+    '(voglio|vorrei|come (posso )?)?(iniziare|iscrivermi|pagare|acquistare|comprare)|metodi di pagamento|link di pagamento',
+    '(ich mochte|wie kann ich|wie) (starten|beginnen|anmelden|bezahlen|zahlen|kaufen)|zahlungsmethoden|zahlungslink',
+    '(chce|jak (moge )?)(zaczac|rozpoczac|zapisac|zaplacic|kupic)|metody platnosci|link do platnosci',
+    '始めたい|申し込みたい|登録したい|購入したい|支払い方法|どうやって支払|決済方法|支払いたい',
+    '시작하고 싶|가입하고 싶|등록하고 싶|구매하고 싶|결제 방법|어떻게 결제|결제하고 싶',
+    'อยากเริ่ม|สมัครเรียน|สนใจสมัคร|วิธีชำระเงิน|ชำระเงินอย่างไร|จ่ายเงินยังไง|ลิงก์ชำระเงิน',
+    'शुरू करना|कैसे जुड़ें|कैसे खरीदें|भुगतान कैसे|पेमेंट कैसे|भुगतान के तरीके|कैसे भुगतान',
+  ),
+} as const;
+
+export type Signal = keyof typeof PATTERNS;
+
+/** Sinal presente no texto? */
+export function has(signal: Signal, text: string): boolean {
+  return PATTERNS[signal].test(normalizeText(text));
+}
+
+/* ---------- o que a equipe já disse ---------- */
+
+const AGENT = {
+  /** Oferta de retenção grátis (O1/O2/O3: 3 meses, certificados, e-book). */
+  freeOffer: re('3 (meses|months|mois)', '(tres|three|trois) (meses|months|mois)', '12 certifi', '\\b(381|344|410|420)\\b', 'sin costo', 'free of charge', 'gratuit(ement)? pendant', 'us\\$ ?0\\b'),
+  /** Segunda oferta: reembolso de 60% (RS). */
+  rsOffer: re('60 ?%'),
+  /** Nosso encerramento ("se precisar de mais ajuda, estamos aqui"). */
+  closing: re(
+    'if you need any further assistance',
+    'si necesitas mas ayuda',
+    "si tu as besoin d.aide supplementaire",
+    'se hai bisogno di ulteriore aiuto',
+    'wenn du weitere hilfe brauchst',
+    'jesli potrzebujesz dodatkowej pomocy',
+    'यदि आपको और सहायता चाहिए',
+    '他にご不明な点があれば',
+    'หากคุณต้องการความช่วยเหลือเพิ่มเติม',
+    '추가로 도움이 필요하시면',
+  ),
+  refusal: re(
+    'no (es|son) reembolsable',
+    'no podemos (realizar|procesar|hacer|otorgar|ofrecer|efectuar)',
+    'no (procede|corresponde|es posible (realizar|procesar|hacer))',
+    'unable to (process|issue|offer|provide)',
+    "(can ?not|can'?t) (be )?(refund|process)",
+    'not (refundable|eligible)',
+    'non-?refundable',
+    'pas (remboursable|eligible)',
+    'ne pouvons',
+    'plazo .{0,60}(pasado|vencid|superad|expirad)',
+    'period has (already )?(passed|expired)',
+    'delai .{0,40}(depasse|expire)',
+    '14 (dias|days|jours)',
+  ),
+  askedData: re(
+    'ultimos (cuatro|4)',
+    'last (four|4) digits',
+    '(quatre|4) derniers chiffres',
+    'comprobante',
+    'payment receipt',
+    'proof of payment',
+    'justificatif',
+    'captura',
+    'screenshot',
+    "capture d'ecran",
+    'enviarnos|envianos|envienos|send us|envoyer',
+    'responde (a este correo )?con',
+    'reply with',
+  ),
+  promised: re('revisaremos', 'estamos (verificando|revisando)', '48 ?(h|horas|hours|heures)', 'te (avisaremos|contactaremos|informaremos)', 'we (will|are) (review|check|get back|look|verif)', 'nous (allons|verifions)', 'en breve', 'shortly'),
+  /** O e-mail do botão "Enviar link de cancelamento" (ou um texto nosso com o link) já está na conversa. */
+  cancelLink: re(
+    'cancellation-funnel',
+    '(enlace|link|lien) (para|de|to|for|pour|d.)\\s?(cancel|annul|resili)',
+    'cancellation link',
+    'link de cancelamento',
+  ),
+  doneRefund: re('reembolso ha sido procesado', 'refund has been (successfully )?processed', 'remboursement a (bien )?ete traite', 'hemos (realizado|procesado) (tu|el|su) reembolso'),
+} as const;
+
+export function agentSaid(kind: keyof typeof AGENT, text: string): boolean {
+  return AGENT[kind].test(normalizeText(text));
+}
+
+/* ---------- e-mails ---------- */
+
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+
+/** E-mails citados que não são o do ticket nem nossos. */
+export function otherEmails(text: string, own: string): string[] {
+  return [...new Set((text.match(EMAIL_RE) ?? []).map((e) => e.toLowerCase().replace(/\.$/, '')))].filter(
+    (e) => e !== own.toLowerCase() && !/educly|contraestatistica|paddle|funnelfox|hotmart|primer\.io/.test(e),
+  );
+}
+
+/** Sequência de cartão ou muitos dígitos (o cliente mandou dado sensível ou comprovante). */
+export const hasLongNumber = (text: string): boolean =>
+  /\d(?:[ -]?\d){7,}/.test(text.replace(/^.*\b(tel|phone|cel|m[oó]vil|fax|whats ?app|mobile|t[eé]l)\b.*$/gim, ''));

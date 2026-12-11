@@ -1,0 +1,27 @@
+{
+  "name": "educly-pvendas-assistente",
+  "version": "5.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Extensão Chrome (MV3) de apoio ao atendimento EDUCLY no PVendas: leitura da tela real, textos aprovados, revisora e simulação.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/chrome": ">=0.0.270 <1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}
