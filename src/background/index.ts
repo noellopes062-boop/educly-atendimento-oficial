@@ -71,6 +71,7 @@ async function handleGenerate(request: Extract<BackgroundRequest, { type: 'GENER
     knowledgeBase: settings.knowledgeBase,
     snapshot: request.snapshot,
     allowAccountReplies: settings.allowAccountReplies,
+    customization: settings.customization,
   });
   return { ok: true, reply, decision };
 }

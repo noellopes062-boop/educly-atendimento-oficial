@@ -1,5 +1,6 @@
 import type { Decision } from './policy';
 import type { BotReply } from './schema';
+import type { BotCustomization } from './variables';
 
 export type Sender = 'client' | 'agent';
 
@@ -191,6 +192,8 @@ export interface Settings {
   excludeRowPattern: string;
   /** Intervalo entre varreduras da fila quando não há nada novo (segundos). */
   scanIntervalSec: number;
+  /** Variáveis globais, respostas personalizadas e casos/idiomas ativos. */
+  customization: BotCustomization;
 }
 
 export interface PendingDraft {

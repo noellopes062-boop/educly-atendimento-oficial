@@ -1,5 +1,6 @@
 import { DEFAULT_MODELS, type ProviderConfig } from './providers';
 import type { ActivityEntry, BotMode, PendingDraft, QueueLock, QueueStats, Settings } from './types';
+import { DEFAULT_CUSTOMIZATION, DEFAULT_VARS, normalizeCustomization } from './variables';
 
 export const KEYS = {
   settings: 'settings',
@@ -35,14 +36,16 @@ export const DEFAULT_SETTINGS: Settings = {
   allowAccountReplies: true,
   excludeRowPattern: '',
   scanIntervalSec: 10,
+  customization: DEFAULT_CUSTOMIZATION,
 };
 
 const MAX_PROCESSED = 3000;
 const MAX_ACTIVITY = 200;
 const MAX_LEFT_FOR_HUMAN = 400;
 const MODES: readonly BotMode[] = ['auto_queue', 'manual_approval', 'simulate'];
-/** O link de cancelamento vale 7 dias: dentro disso, não se manda outro. */
-const CANCEL_LINK_TTL_MS = 7 * 24 * 3_600_000;
+const DAY_MS = 24 * 3_600_000;
+/** O link de cancelamento vale 7 dias por padrão: dentro disso, não se manda outro. */
+const cancelLinkTtlMs = (days: number = DEFAULT_VARS.cancelLinkDays): number => Math.max(1, days) * DAY_MS;
 /** Campos de versões antigas que não existem mais. */
 const LEGACY_FIELDS = ['autoSendUnlocked', 'minSecondsBetweenSends', 'maxSendsPerHour'] as const;
 
@@ -70,6 +73,7 @@ export function withDefaults(stored: Partial<Settings> | undefined): Settings {
   if (!('gemini' in s.apiKeys) && legacyKey) s.apiKeys.gemini = legacyKey;
   if (!('gemini' in s.models) && legacyModel) s.models.gemini = legacyModel;
   if (!MODES.includes(s.mode)) s.mode = 'auto_queue'; // auto_simple / generate_only (v3)
+  s.customization = normalizeCustomization(stored?.customization);
   return s;
 }
 
@@ -160,18 +164,19 @@ export function releaseQueueLock(tabId: string): Promise<void> {
 
 /* ---------- link de cancelamento ---------- */
 
-/** O robô já mandou o link de cancelamento a este e-mail nos últimos 7 dias. */
-export async function cancelLinkSentRecently(email: string, now: number = Date.now()): Promise<boolean> {
+/** O robô já mandou o link de cancelamento a este e-mail dentro da validade configurada (padrão 7 dias). */
+export async function cancelLinkSentRecently(email: string, now: number = Date.now(), ttlDays: number = DEFAULT_VARS.cancelLinkDays): Promise<boolean> {
   if (!email) return false;
   const sent = await read<Record<string, number>>(KEYS.cancelLinks, {});
   const at = sent[email.toLowerCase()];
-  return typeof at === 'number' && now - at < CANCEL_LINK_TTL_MS;
+  return typeof at === 'number' && now - at < cancelLinkTtlMs(ttlDays);
 }
 
-export function recordCancelLink(email: string, at: number = Date.now()): Promise<void> {
+export function recordCancelLink(email: string, at: number = Date.now(), ttlDays: number = DEFAULT_VARS.cancelLinkDays): Promise<void> {
   return serialized(async () => {
+    const ttl = cancelLinkTtlMs(ttlDays);
     const sent = await read<Record<string, number>>(KEYS.cancelLinks, {});
-    const fresh = Object.fromEntries(Object.entries(sent).filter(([, t]) => at - t < CANCEL_LINK_TTL_MS));
+    const fresh = Object.fromEntries(Object.entries(sent).filter(([, t]) => at - t < ttl));
     fresh[email.toLowerCase()] = at;
     await chrome.storage.local.set({ [KEYS.cancelLinks]: fresh });
   });

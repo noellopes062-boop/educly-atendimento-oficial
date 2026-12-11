@@ -13,6 +13,7 @@ import {
   stripBoilerplate,
 } from './signals';
 import type { ConversationSnapshot, PanelPayment } from './types';
+import { DEFAULT_CUSTOMIZATION, type BotCustomization } from './variables';
 
 /**
  * Triagem sem IA. Decide quem cuida do ticket:
@@ -157,9 +158,19 @@ export function clientTextOf(s: ConversationSnapshot): string {
     .join('\n');
 }
 
-export function triage(s: ConversationSnapshot, now: Date = new Date()): TriageResult {
+export function triage(s: ConversationSnapshot, now: Date = new Date(), customization?: BotCustomization): TriageResult {
+  const custom = customization ?? DEFAULT_CUSTOMIZATION;
+  const vars = custom.vars;
+  const cancelTtlMs = Math.max(1, vars.cancelLinkDays) * DAY;
   const { ticket, panel } = s;
   const op = (reason: string) => done('operator', reason);
+  const applyDisabled = (res: TriageResult): TriageResult => {
+    if (!custom.disabledCases.length) return res;
+    if (res.outcome !== 'ai' && res.outcome !== 'template') return res;
+    const allowed = res.allowed.filter((id) => !custom.disabledCases.includes(id));
+    if (allowed.length) return { ...res, allowed };
+    return op(`Caso(s) ${res.allowed.join(', ')} desativado(s) nas Opções: equipe`);
+  };
 
   /* 1. A tela está pronta e o ticket é para responder? */
   if (!s.messages.length || !s.lastClientMessage) return op('Conversa sem mensagem do cliente na tela');
@@ -191,12 +202,16 @@ export function triage(s: ConversationSnapshot, now: Date = new Date()): TriageR
   if (isThanksOrReaction(pending)) {
     // Encerramento (também em ticket finalizado); se o último e-mail nosso já foi o encerramento, não repete.
     if (lastAgent && agentSaid('closing', lastAgent.text)) return done('ignore', 'Agradeceu depois do nosso encerramento: finalizar sem responder');
-    if ((LANGS as readonly string[]).includes(lang)) return done('template', 'Só agradecimento ou reação: encerramento', ['ENC']);
+    if ((LANGS as readonly string[]).includes(lang)) {
+      if (custom.disabledLangs.includes(lang as Lang)) return op(`Idioma desativado nas Opções (${lang})`);
+      return applyDisabled(done('template', 'Só agradecimento ou reação: encerramento', ['ENC']));
+    }
     return done('ignore', 'Só agradecimento ou reação: finalizar sem responder');
   }
 
   /* 3. Risco: sempre pessoa. */
   if (!(LANGS as readonly string[]).includes(lang)) return op(`Idioma sem texto aprovado (${ticket.language || 'vazio'})`);
+  if (custom.disabledLangs.includes(lang as Lang)) return op(`Idioma desativado nas Opções (${lang})`);
   if (isForwardSubject(ticket.subject) || has('forwarded', all)) return op('E-mail encaminhado (banco, Paddle ou recibo): ler o original');
   if (has('legal', all)) return op('Ameaça legal, órgão, polícia, denúncia ou exposição pública');
   if (has('dispute', all)) return op('Banco, contestação ou cobrança não reconhecida');
@@ -257,9 +272,9 @@ export function triage(s: ConversationSnapshot, now: Date = new Date()): TriageR
   if ((isEmptyText(pending) || isGreetingOnly(pending)) && subjectIsNoise) {
     if (replied) return op('Mensagem vazia ou só saudação depois de resposta nossa');
     // Conta com problema: nem um "em que podemos ajudar?" sai sozinho (o caso precisa de alguém de qualquer jeito).
-    const risk = panel.state === 'loaded' ? accountRisk(s, now) : null;
+    const risk = panel.state === 'loaded' ? accountRisk(s, now, vars.guaranteeDays) : null;
     if (risk) return op(risk);
-    return done('template', 'Mensagem vazia ou só saudação', ['CPA']);
+    return applyDisabled(done('template', 'Mensagem vazia ou só saudação', ['CPA']));
   }
 
   const full = isFullLang(lang);
@@ -270,34 +285,34 @@ export function triage(s: ConversationSnapshot, now: Date = new Date()): TriageR
   const res =
     panel.state === 'not_found'
       ? triageNotFound(s, { pending, refund, cancel, charge, vulnerable })
-      : triageAccount(s, { all, refund, cancel, charge, vulnerable, cancelledBefore, notMe, inRetention, full }, now);
-  if (full) return res;
+      : triageAccount(s, { all, refund, cancel, charge, vulnerable, cancelledBefore, notMe, inRetention, full }, now, vars.guaranteeDays, cancelTtlMs);
+  if (full) return applyDisabled(res);
   if (res.outcome === 'ai' || res.outcome === 'template') {
     const allowed = res.allowed.filter((id) => SIMPLE_CASES.includes(id) || id === 'INFO');
-    return allowed.length ? { ...res, allowed } : op('Caso sem resposta simples aprovada neste idioma: equipe');
+    return allowed.length ? applyDisabled({ ...res, allowed }) : op('Caso sem resposta simples aprovada neste idioma: equipe');
   }
   return res;
 }
 
 /** Pedido que se resolve com o link de cancelamento: manda pelo botão, ou avisa que já foi mandado. */
-function cancelLink(s: ConversationSnapshot, reason: string, now: Date): TriageResult {
-  if (linkAlreadySent(s, now)) return done('template', `${reason}: o link de cancelamento já foi enviado`, ['LINK_SENT']);
+function cancelLink(s: ConversationSnapshot, reason: string, now: Date, cancelTtlMs: number): TriageResult {
+  if (linkAlreadySent(s, now, cancelTtlMs)) return done('template', `${reason}: o link de cancelamento já foi enviado`, ['LINK_SENT']);
   return done('cancel_link', reason);
 }
 
-/** O link de cancelamento já foi (botão "já enviado antes", registro do robô ou e-mail na conversa nos últimos 7 dias). */
-function linkAlreadySent(s: ConversationSnapshot, now: Date): boolean {
+/** O link de cancelamento já foi (botão "já enviado antes", registro do robô ou e-mail na conversa dentro da validade). */
+function linkAlreadySent(s: ConversationSnapshot, now: Date, cancelTtlMs: number = CANCEL_LINK_TTL_MS): boolean {
   return Boolean(
     s.panel.cancelLinkSent ||
       s.cancelLinkSent ||
-      s.messages.some((m) => m.sender === 'agent' && agentSaid('cancelLink', m.text) && (!m.at || now.getTime() - m.at < CANCEL_LINK_TTL_MS)),
+      s.messages.some((m) => m.sender === 'agent' && agentSaid('cancelLink', m.text) && (!m.at || now.getTime() - m.at < cancelTtlMs)),
   );
 }
 
 /** Texto do caso e, com a assinatura ativa, o link de cancelamento depois dele (ou o aviso de que já foi). */
-function withCancelLink(s: ConversationSnapshot, reason: string, caseId: CaseId, wantsLink: boolean, now: Date): TriageResult {
+function withCancelLink(s: ConversationSnapshot, reason: string, caseId: CaseId, wantsLink: boolean, now: Date, cancelTtlMs: number): TriageResult {
   const result = done('template', reason, [caseId]);
-  if (wantsLink) result.cancelLink = linkAlreadySent(s, now) ? 'sent' : 'send';
+  if (wantsLink) result.cancelLink = linkAlreadySent(s, now, cancelTtlMs) ? 'sent' : 'send';
   return result;
 }
 
@@ -334,9 +349,9 @@ function triageNotFound(
 }
 
 /** Situação da conta que pede pessoa, seja qual for a mensagem. */
-function accountRisk(s: ConversationSnapshot, now: Date): string | null {
+function accountRisk(s: ConversationSnapshot, now: Date, guaranteeDays: number): string | null {
   const { panel, ticket } = s;
-  const facts = computeFacts(panel, now);
+  const facts = computeFacts(panel, now, guaranteeDays);
   if (panel.accountEmail && panel.accountEmail !== ticket.email) return `A conta do cartão é de outro e-mail (${panel.accountEmail})`;
   if (panel.hiddenPayments > 0) return 'Há pagamentos escondidos ("ver mais") que não deu para ler';
   if (facts.multipleSubscriptions) return 'Mais de uma assinatura viva: decidir qual';
@@ -354,12 +369,14 @@ function triageAccount(
   s: ConversationSnapshot,
   f: { all: string; refund: boolean; cancel: boolean; charge: boolean; vulnerable: boolean; cancelledBefore: boolean; notMe: boolean; inRetention: boolean; full: boolean },
   now: Date,
+  guaranteeDays: number,
+  cancelTtlMs: number,
 ): TriageResult {
   const { panel } = s;
-  const facts = computeFacts(panel, now);
+  const facts = computeFacts(panel, now, guaranteeDays);
   const op = (reason: string) => done('operator', reason);
 
-  const risk = accountRisk(s, now);
+  const risk = accountRisk(s, now, guaranteeDays);
   if (risk) return op(risk);
 
   const ended = facts.status === 'cancelled' || facts.status === 'scheduled';
@@ -374,15 +391,15 @@ function triageAccount(
     // 1. Compra inicial dentro dos 14 dias: retenção (O1/O2/O3 → RS → equipe).
     if (facts.withinGuarantee) return retention(s, facts.addonPayments);
     if (f.inRetention) return op('Já houve oferta nesta conversa e o prazo passou: equipe decide');
-    if (facts.addonPayments.some((p) => recent(p.date, now))) return op('Há pacote avulso comprado há menos de 15 dias');
+    if (facts.addonPayments.some((p) => recent(p.date, now, guaranteeDays))) return op(`Há pacote avulso comprado há menos de ${guaranteeDays + 1} dias`);
     // 3. Renovação: não reembolsável + link de cancelamento se ainda está ativa.
-    if (facts.lastChargeIsRenewal) return withCancelLink(s, 'Reembolso de renovação (RBR)', 'RBR', active, now);
+    if (facts.lastChargeIsRenewal) return withCancelLink(s, 'Reembolso de renovação (RBR)', 'RBR', active, now, cancelTtlMs);
     // 2. Compra inicial fora dos 14 dias: prazo expirou (+ link se também pediu para cancelar).
-    return withCancelLink(s, 'Reembolso da compra inicial fora dos 14 dias (RFP)', 'RFP', active && f.cancel, now);
+    return withCancelLink(s, `Reembolso da compra inicial fora dos ${guaranteeDays} dias (RFP)`, 'RFP', active && f.cancel, now, cancelTtlMs);
   }
   if (f.cancel) {
     if (f.cancelledBefore && !ended) return op('Diz que já tinha cancelado e a assinatura segue ATIVA');
-    if (!ended) return cancelLink(s, 'Quer cancelar e a assinatura está ATIVA', now);
+    if (!ended) return cancelLink(s, 'Quer cancelar e a assinatura está ATIVA', now, cancelTtlMs);
     return done('ai', '', ['C3']);
   }
   if (!ended && f.cancelledBefore) return op('Diz que já cancelou e a assinatura segue ATIVA');
@@ -402,9 +419,9 @@ function triageAccount(
   return done('ai', '', ['EXP', 'RENEW', ...FAQ, 'HOW', 'METHODS', 'CONTACT', 'INVOICE', 'INFO', 'JOB', 'ACCESS', 'HELP']);
 }
 
-function recent(date: string, now: Date): boolean {
+function recent(date: string, now: Date, guaranteeDays: number): boolean {
   const d = parseDate(date);
-  return !d || now.getTime() - d.getTime() < 15 * DAY;
+  return !d || now.getTime() - d.getTime() < (guaranteeDays + 1) * DAY;
 }
 
 /** Linhas da lista que nem vale abrir: só o padrão das Opções (o resto a triagem decide com o ticket aberto). */

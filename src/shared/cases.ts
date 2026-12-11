@@ -1,8 +1,17 @@
-import { EXTRA_ACCESS, EXTRA_HI, EXTRA_HOW, extraFixedText, START_LINK, type ExtraLang } from './cases-multilang';
+import { EXTRA_ACCESS, EXTRA_HOW, extraFixedText, START_LINK, type ExtraLang } from './cases-multilang';
 import { computeFacts, paymentKind } from './facts';
 import { has } from './signals';
 import { isFullLang, type FullLang, type Lang } from './triage';
 import type { ConversationSnapshot, PanelPayment } from './types';
+import {
+  allowedLinksFor,
+  DEFAULT_CUSTOMIZATION,
+  DEFAULT_VARS,
+  interpolateTemplate,
+  isStartLinkFor,
+  type BotCustomization,
+  type BotVariables,
+} from './variables';
 
 /**
  * Catálogo de casos. A IA só ESCOLHE o caso; o texto é do código, com base nos comandos aprovados da equipe
@@ -142,20 +151,25 @@ export const FREE_TEXT_CASES: readonly CaseId[] = ['INFO'];
 
 export { START_LINK };
 
-const TERMS_LINKS = ['https://educly.app/termos-assinatura', 'https://educly.app/termos'] as const;
-export const ALLOWED_LINKS = ['https://educly.app/auth', 'https://educly.app/reset-cache', ...TERMS_LINKS, ...Object.values(START_LINK)] as const;
-export const isStartLink = (url: string): boolean => Object.values(START_LINK).some((l) => l.includes(url) || url.includes(l));
+export const ALLOWED_LINKS = allowedLinksFor(DEFAULT_VARS);
+export const isStartLink = (url: string, vars: BotVariables = DEFAULT_VARS): boolean => isStartLinkFor(url, vars);
 
-const HI: Record<Lang, string> = { es: '¡Hola! 😊', en: 'Hi! 😊', fr: 'Bonjour ! 😊', ...EXTRA_HI };
-const join = (lang: Lang, ...parts: Array<string | false | undefined>): string => [HI[lang], ...parts.filter(Boolean)].join('\n\n');
+const join = (vars: BotVariables, lang: Lang, extra: Record<string, string> | undefined, ...parts: Array<string | false | undefined>): string => {
+  const greeting = vars.greetings[lang] ?? DEFAULT_VARS.greetings[lang];
+  const resolved = parts
+    .filter((p): p is string => Boolean(p))
+    .map((p) => interpolateTemplate(p, vars, lang, extra).trim())
+    .filter(Boolean);
+  return [greeting, ...resolved].join('\n\n');
+};
 
 type Texts = Record<FullLang, string[]>;
 
 const FIXED: Partial<Record<CaseId, Texts>> = {
   CPA: {
-    es: ['Gracias por contactar con EDUCLY.', '¿En qué podemos ayudarte hoy? Cuéntanos qué necesitas y estaremos encantados de orientarte.'],
-    en: ['Thank you for contacting EDUCLY.', "How can we help you today? Tell us what you need, and we'll be happy to assist you."],
-    fr: ["Merci d'avoir contacté EDUCLY.", "Comment pouvons-nous t'aider aujourd'hui ? Explique-nous ce dont tu as besoin et nous serons ravis de t'accompagner."],
+    es: ['Gracias por contactar con {BRAND}.', '¿En qué podemos ayudarte hoy? Cuéntanos qué necesitas y estaremos encantados de orientarte.'],
+    en: ['Thank you for contacting {BRAND}.', "How can we help you today? Tell us what you need, and we'll be happy to assist you."],
+    fr: ["Merci d'avoir contacté {BRAND}.", "Comment pouvons-nous t'aider aujourd'hui ? Explique-nous ce dont tu as besoin et nous serons ravis de t'accompagner."],
   },
   PC: {
     es: [
@@ -196,47 +210,47 @@ const FIXED: Partial<Record<CaseId, Texts>> = {
   },
   REM: {
     es: [
-      'Gracias por escribirnos. El mensaje que recibiste es un aviso automático sobre una inscripción a EDUCLY que se empezó y no se completó.',
+      'Gracias por escribirnos. El mensaje que recibiste es un aviso automático sobre una inscripción a {BRAND} que se empezó y no se completó.',
       'Revisamos y no hay ninguna compra ni cobro con este correo, así que no tienes que hacer nada.',
-      'EDUCLY es un curso en línea para aprender a usar Inteligencia Artificial, con una suscripción mensual de pago que se renueva sola. El valor y las formas de pago aparecen en la página de pago, antes de confirmar.',
+      '{BRAND} es un curso en línea para aprender a usar Inteligencia Artificial, con una suscripción mensual de pago que se renueva sola. El valor y las formas de pago aparecen en la página de pago, antes de confirmar.',
     ],
     en: [
-      'Thank you for writing to us. The message you received is an automatic reminder about an EDUCLY registration that was started but not completed.',
+      'Thank you for writing to us. The message you received is an automatic reminder about an {BRAND} registration that was started but not completed.',
       "We checked and there is no purchase or charge linked to this email, so you don't need to do anything.",
-      'EDUCLY is an online course for learning how to use Artificial Intelligence, with a paid monthly subscription that renews automatically. The price and the payment methods are shown on the payment page before you confirm anything.',
+      '{BRAND} is an online course for learning how to use Artificial Intelligence, with a paid monthly subscription that renews automatically. The price and the payment methods are shown on the payment page before you confirm anything.',
     ],
     fr: [
-      "Merci pour ton message. L'e-mail que tu as reçu est un rappel automatique au sujet d'une inscription à EDUCLY commencée mais non finalisée.",
+      "Merci pour ton message. L'e-mail que tu as reçu est un rappel automatique au sujet d'une inscription à {BRAND} commencée mais non finalisée.",
       "Nous avons vérifié : aucun achat ni prélèvement n'est lié à cette adresse e-mail, tu n'as donc rien à faire.",
-      "EDUCLY est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel payant qui se renouvelle automatiquement. Le prix et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation.",
+      "{BRAND} est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel payant qui se renouvelle automatiquement. Le prix et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation.",
     ],
   },
   ABOUT: {
     es: [
-      'Con gusto te contamos: EDUCLY es un curso en línea para aprender a usar la Inteligencia Artificial, con clases prácticas paso a paso, también si nunca la has usado. Se usa desde el navegador del celular o la computadora; no hay que descargar nada de las tiendas.',
+      'Con gusto te contamos: {BRAND} es un curso en línea para aprender a usar la Inteligencia Artificial, con clases prácticas paso a paso, también si nunca la has usado. Se usa desde el navegador del celular o la computadora; no hay que descargar nada de las tiendas.',
       'Es una suscripción mensual de pago que se renueva sola. El valor y las formas de pago aparecen en la página de pago, antes de confirmar. No es un empleo ni una fuente de ingresos.',
       'Si tienes una pregunta en particular, cuéntanos y con gusto te ayudamos.',
     ],
     en: [
-      "We're happy to tell you more: EDUCLY is an online course for learning how to use Artificial Intelligence, with practical step-by-step lessons, also for complete beginners. It is used in the browser on a phone or computer; there is nothing to download from the app stores.",
+      "We're happy to tell you more: {BRAND} is an online course for learning how to use Artificial Intelligence, with practical step-by-step lessons, also for complete beginners. It is used in the browser on a phone or computer; there is nothing to download from the app stores.",
       'It is a paid monthly subscription that renews automatically. The price and the payment methods are shown on the payment page before you confirm anything. It is not a job or a source of income.',
       "If you have a specific question, just let us know and we'll be happy to help.",
     ],
     fr: [
-      "Voici quelques informations : EDUCLY est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec des leçons pratiques pas à pas, même pour les débutants. On l'utilise depuis le navigateur du téléphone ou de l'ordinateur ; il n'y a rien à télécharger dans les stores.",
+      "Voici quelques informations : {BRAND} est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec des leçons pratiques pas à pas, même pour les débutants. On l'utilise depuis le navigateur du téléphone ou de l'ordinateur ; il n'y a rien à télécharger dans les stores.",
       "C'est un abonnement mensuel payant qui se renouvelle automatiquement. Le prix et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation. Ce n'est ni un emploi ni une source de revenus.",
       "Si tu as une question en particulier, dis-le-nous et nous t'aiderons avec plaisir.",
     ],
   },
   APP: {
-    es: ['EDUCLY no está en la App Store ni en Play Store: se usa desde el navegador del celular o la computadora, sin descargar nada.', 'Si ya tienes tu compra, entra en https://educly.app/auth con el mismo correo que usaste. Puedes guardar la página como acceso directo en la pantalla de tu celular.'],
-    en: ['EDUCLY is not on the App Store or Google Play: it is used in the browser on your phone or computer, with nothing to download.', 'If you already have your purchase, go to https://educly.app/auth with the same email you used. You can save the page as a shortcut on your phone screen.'],
-    fr: ["EDUCLY n'est ni sur l'App Store ni sur le Play Store : on l'utilise depuis le navigateur du téléphone ou de l'ordinateur, sans rien télécharger.", "Si tu as déjà ton achat, va sur https://educly.app/auth avec la même adresse e-mail. Tu peux enregistrer la page comme raccourci sur l'écran de ton téléphone."],
+    es: ['{BRAND} no está en la App Store ni en Play Store: se usa desde el navegador del celular o la computadora, sin descargar nada.', 'Si ya tienes tu compra, entra en {AUTH_URL} con el mismo correo que usaste. Puedes guardar la página como acceso directo en la pantalla de tu celular.'],
+    en: ['{BRAND} is not on the App Store or Google Play: it is used in the browser on your phone or computer, with nothing to download.', 'If you already have your purchase, go to {AUTH_URL} with the same email you used. You can save the page as a shortcut on your phone screen.'],
+    fr: ["{BRAND} n'est ni sur l'App Store ni sur le Play Store : on l'utilise depuis le navigateur du téléphone ou de l'ordinateur, sans rien télécharger.", "Si tu as déjà ton achat, va sur {AUTH_URL} avec la même adresse e-mail. Tu peux enregistrer la page comme raccourci sur l'écran de ton téléphone."],
   },
   DURATION: {
-    es: ['La ruta principal es de 28 días, con unos 15 minutos por día. No hay horario fijo: avanzas a tu ritmo, tu progreso queda guardado y puedes volver a ver las clases.', 'Ten en cuenta que la suscripción es mensual y se renueva sola hasta que la canceles, aunque la ruta sea de 28 días.'],
-    en: ['The main path is 28 days long, with about 15 minutes per day. There is no fixed schedule: you go at your own pace, your progress is saved, and you can watch the lessons again.', 'Please note that the subscription is monthly and renews automatically until you cancel it, even though the path is 28 days long.'],
-    fr: ["Le parcours principal dure 28 jours, à raison d'environ 15 minutes par jour. Il n'y a pas d'horaire fixe : tu avances à ton rythme, ta progression est enregistrée et tu peux revoir les leçons.", "À noter : l'abonnement est mensuel et se renouvelle automatiquement jusqu'à son annulation, même si le parcours dure 28 jours."],
+    es: ['La ruta principal es de {PATH_DAYS} días, con unos {DAILY_MINUTES} minutos por día. No hay horario fijo: avanzas a tu ritmo, tu progreso queda guardado y puedes volver a ver las clases.', 'Ten en cuenta que la suscripción es mensual y se renueva sola hasta que la canceles, aunque la ruta sea de {PATH_DAYS} días.'],
+    en: ['The main path is {PATH_DAYS} days long, with about {DAILY_MINUTES} minutes per day. There is no fixed schedule: you go at your own pace, your progress is saved, and you can watch the lessons again.', 'Please note that the subscription is monthly and renews automatically until you cancel it, even though the path is {PATH_DAYS} days long.'],
+    fr: ["Le parcours principal dure {PATH_DAYS} jours, à raison d'environ {DAILY_MINUTES} minutes par jour. Il n'y a pas d'horaire fixe : tu avances à ton rythme, ta progression est enregistrée et tu peux revoir les leçons.", "À noter : l'abonnement est mensuel et se renouvelle automatiquement jusqu'à son annulation, même si le parcours dure {PATH_DAYS} jours."],
   },
   CERT: {
     es: ['Sí, al completar obtienes tu certificado. Lo encuentras dentro de la plataforma, en la pestaña "Certificados".', 'El nombre que aparece en él es el de tu perfil, en Configuraciones.'],
@@ -254,84 +268,84 @@ const FIXED: Partial<Record<CaseId, Texts>> = {
     fr: ['La plateforme est disponible en plusieurs langues, dont l’espagnol, l’anglais, le français, le portugais et l’allemand. Tu peux changer la langue dans la plateforme, dans les paramètres.'],
   },
   PRICE: {
-    es: ['El valor del plan y las formas de pago aparecen en la página de pago, antes de que confirmes cualquier cosa, así puedes revisarlo con calma.', 'EDUCLY es un curso en línea para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola hasta que la canceles.'],
-    en: ['The price of the plan and the payment methods are shown on the payment page before you confirm anything, so you can check them calmly.', 'EDUCLY is an online course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically until you cancel it.'],
-    fr: ["Le prix de la formule et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation, tu peux donc les consulter tranquillement.", "EDUCLY est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement jusqu'à son annulation."],
+    es: ['El valor del plan y las formas de pago aparecen en la página de pago, antes de que confirmes cualquier cosa, así puedes revisarlo con calma.', '{BRAND} es un curso en línea para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola hasta que la canceles.'],
+    en: ['The price of the plan and the payment methods are shown on the payment page before you confirm anything, so you can check them calmly.', '{BRAND} is an online course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically until you cancel it.'],
+    fr: ["Le prix de la formule et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation, tu peux donc les consulter tranquillement.", "{BRAND} est un cours en ligne pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement jusqu'à son annulation."],
   },
   COUNTRY: {
-    es: ['Sí: EDUCLY es 100% en línea y funciona en cualquier país, desde el navegador del celular o la computadora. No hay envíos físicos.'],
-    en: ['Yes: EDUCLY is 100% online and works in any country, from the browser on your phone or computer. There is nothing to be shipped.'],
-    fr: ["Oui : EDUCLY est 100 % en ligne et fonctionne dans tous les pays, depuis le navigateur du téléphone ou de l'ordinateur. Il n'y a aucun envoi physique."],
+    es: ['Sí: {BRAND} es 100% en línea y funciona en cualquier país, desde el navegador del celular o la computadora. No hay envíos físicos.'],
+    en: ['Yes: {BRAND} is 100% online and works in any country, from the browser on your phone or computer. There is nothing to be shipped.'],
+    fr: ["Oui : {BRAND} est 100 % en ligne et fonctionne dans tous les pays, depuis le navigateur du téléphone ou de l'ordinateur. Il n'y a aucun envoi physique."],
   },
   N10: {
     es: [
       'Gracias por tu respuesta y por decirnos lo que pensaste.',
-      'Para que quede claro: EDUCLY no es gratis. Es un curso para aprender a usar Inteligencia Artificial, con una suscripción mensual de pago que se renueva sola cada mes.',
+      'Para que quede claro: {BRAND} no es gratis. Es un curso para aprender a usar Inteligencia Artificial, con una suscripción mensual de pago que se renueva sola cada mes.',
     ],
     en: [
       'Thank you for your reply and for letting us know.',
-      'Just so everything is clear: EDUCLY is not free. It is a course for learning how to use Artificial Intelligence, with a paid monthly subscription that renews automatically every month.',
+      'Just so everything is clear: {BRAND} is not free. It is a course for learning how to use Artificial Intelligence, with a paid monthly subscription that renews automatically every month.',
     ],
     fr: [
       'Merci pour ta réponse et pour ta franchise.',
-      "Pour que tout soit clair : EDUCLY n'est pas gratuit. C'est un cours pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel payant qui se renouvelle automatiquement chaque mois.",
+      "Pour que tout soit clair : {BRAND} n'est pas gratuit. C'est un cours pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel payant qui se renouvelle automatiquement chaque mois.",
     ],
   },
   PAY: {
     es: [
-      'Gracias por tu mensaje y por tu interés en EDUCLY. Con gusto te explicamos cómo funciona el pago.',
-      `El pago se realiza directamente en nuestro sitio web, y el valor y los métodos de pago disponibles se muestran antes de que confirmes. Puedes revisarlos aquí:\n\n${START_LINK.es}`,
+      'Gracias por tu mensaje y por tu interés en {BRAND}. Con gusto te explicamos cómo funciona el pago.',
+      'El pago se realiza directamente en nuestro sitio web, y el valor y los métodos de pago disponibles se muestran antes de que confirmes. Puedes revisarlos aquí:\n\n{START_LINK}',
       'Ten en cuenta que es una suscripción mensual que se renueva sola hasta que la canceles. Una vez que completes el pago, recibirás el enlace de acceso en tu correo electrónico para entrar desde el navegador.',
     ],
     en: [
-      "Thank you for your message and for your interest in EDUCLY. We're happy to explain how payment works.",
-      `Payment is made directly on our website, and the price and the available payment methods are shown before you confirm. You can check them here:\n\n${START_LINK.en}`,
+      "Thank you for your message and for your interest in {BRAND}. We're happy to explain how payment works.",
+      'Payment is made directly on our website, and the price and the available payment methods are shown before you confirm. You can check them here:\n\n{START_LINK}',
       'Please note that it is a monthly subscription that renews automatically until you cancel it. Once you complete the payment, you will receive the access link by email so you can log in from your browser.',
     ],
     fr: [
-      "Merci pour ton message et pour ton intérêt pour EDUCLY. Nous t'expliquons volontiers comment fonctionne le paiement.",
-      `Le paiement se fait directement sur notre site ; le prix et les moyens de paiement disponibles s'affichent avant que tu confirmes. Tu peux les consulter ici :\n\n${START_LINK.fr}`,
+      "Merci pour ton message et pour ton intérêt pour {BRAND}. Nous t'expliquons volontiers comment fonctionne le paiement.",
+      "Le paiement se fait directement sur notre site ; le prix et les moyens de paiement disponibles s'affichent avant que tu confirmes. Tu peux les consulter ici :\n\n{START_LINK}",
       "À noter : c'est un abonnement mensuel qui se renouvelle automatiquement jusqu'à son annulation. Une fois le paiement effectué, tu recevras le lien d'accès par e-mail pour te connecter depuis ton navigateur.",
     ],
   },
   VUL: {
     es: [
       'Gracias por escribirnos y por contarnos tu situación. La entendemos y no queremos que te sientas en la obligación de nada.',
-      'Queremos ser claros contigo: EDUCLY es un curso de pago para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola. No es un empleo, no tiene vacantes, no es una fuente de ingresos y no paga a los alumnos.',
+      'Queremos ser claros contigo: {BRAND} es un curso de pago para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola. No es un empleo, no tiene vacantes, no es una fuente de ingresos y no paga a los alumnos.',
       'Si ahora no es un buen momento, vale la pena pensarlo con calma y dar prioridad a lo que necesitas. No hay ningún apuro.',
     ],
     en: [
       "Thank you for writing to us and for telling us about your situation. We understand, and we don't want you to feel any pressure.",
-      'Just so everything is clear: EDUCLY is a paid course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically. It is not a job, it has no openings, it is not a source of income, and it does not pay its students.',
+      'Just so everything is clear: {BRAND} is a paid course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically. It is not a job, it has no openings, it is not a source of income, and it does not pay its students.',
       "If now is not a good time, it's worth thinking it over calmly and putting your needs first. There is no rush.",
     ],
     fr: [
       "Merci de nous avoir écrit et de nous avoir parlé de ta situation. Nous la comprenons et nous ne voulons pas que tu te sentes obligé(e) de quoi que ce soit.",
-      "Pour que tout soit clair : EDUCLY est un cours payant pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement. Ce n'est pas un emploi, il n'y a pas de postes à pourvoir, ce n'est pas une source de revenus et les élèves ne sont pas rémunérés.",
+      "Pour que tout soit clair : {BRAND} est un cours payant pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement. Ce n'est pas un emploi, il n'y a pas de postes à pourvoir, ce n'est pas une source de revenus et les élèves ne sont pas rémunérés.",
       "Si ce n'est pas le bon moment, prends le temps d'y réfléchir calmement et donne la priorité à tes besoins. Il n'y a aucune urgence.",
     ],
   },
   JOB: {
     es: [
       'Gracias por escribirnos. Queremos ser claros contigo para que no haya confusiones:',
-      'EDUCLY no es un empleo, no tiene vacantes, no es una fuente de ingresos y no paga a sus alumnos. Es un curso de pago para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola.',
+      '{BRAND} no es un empleo, no tiene vacantes, no es una fuente de ingresos y no paga a sus alumnos. Es un curso de pago para aprender a usar Inteligencia Artificial, con una suscripción mensual que se renueva sola.',
       'Los ejemplos de los anuncios no son una garantía de resultados. Si lo que buscas es un trabajo o un ingreso, te recomendamos pensarlo con calma antes de tomar cualquier decisión.',
     ],
     en: [
       'Thank you for writing to us. We want to be very clear so there is no confusion:',
-      'EDUCLY is not a job, it has no openings, it is not a source of income, and it does not pay its students. It is a paid course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically.',
+      '{BRAND} is not a job, it has no openings, it is not a source of income, and it does not pay its students. It is a paid course for learning how to use Artificial Intelligence, with a monthly subscription that renews automatically.',
       'The examples in the ads are not a guarantee of results. If you are looking for a job or an income, we recommend thinking it over calmly before making any decision.',
     ],
     fr: [
       "Merci de nous avoir écrit. Nous voulons être très clairs pour éviter toute confusion :",
-      "EDUCLY n'est pas un emploi, il n'y a pas de postes à pourvoir, ce n'est pas une source de revenus et les élèves ne sont pas rémunérés. C'est un cours payant pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement.",
+      "{BRAND} n'est pas un emploi, il n'y a pas de postes à pourvoir, ce n'est pas une source de revenus et les élèves ne sont pas rémunérés. C'est un cours payant pour apprendre à utiliser l'Intelligence Artificielle, avec un abonnement mensuel qui se renouvelle automatiquement.",
       "Les exemples des publicités ne garantissent aucun résultat. Si tu cherches un travail ou un revenu, nous te conseillons d'y réfléchir calmement avant de prendre une décision.",
     ],
   },
   C3: {
-    es: ['Revisamos tu cuenta: tu suscripción de EDUCLY ya figura como cancelada, así que no se realizarán nuevas renovaciones ni cobros.', 'No necesitas hacer nada más.'],
-    en: ['We checked your account: your EDUCLY subscription is already canceled, so there will be no further renewals or charges.', "You don't need to do anything else."],
-    fr: ["Nous avons vérifié ton compte : ton abonnement EDUCLY est déjà annulé, il n'y aura donc aucun nouveau renouvellement ni prélèvement.", "Tu n'as rien d'autre à faire."],
+    es: ['Revisamos tu cuenta: tu suscripción de {BRAND} ya figura como cancelada, así que no se realizarán nuevas renovaciones ni cobros.', 'No necesitas hacer nada más.'],
+    en: ['We checked your account: your {BRAND} subscription is already canceled, so there will be no further renewals or charges.', "You don't need to do anything else."],
+    fr: ["Nous avons vérifié ton compte : ton abonnement {BRAND} est déjà annulé, il n'y aura donc aucun nouveau renouvellement ni prélèvement.", "Tu n'as rien d'autre à faire."],
   },
   HELP: {
     es: [
@@ -349,150 +363,150 @@ const FIXED: Partial<Record<CaseId, Texts>> = {
   },
   LANG_PLATFORM: {
     es: [
-      'Puedes cambiar el idioma de la plataforma cuando quieras: entra en https://educly.app/auth con el correo de tu compra y, dentro de la plataforma, abre las configuraciones y elige el idioma que prefieras.',
+      'Puedes cambiar el idioma de la plataforma cuando quieras: entra en {AUTH_URL} con el correo de tu compra y, dentro de la plataforma, abre las configuraciones y elige el idioma que prefieras.',
       'Si no encuentras la opción, respóndenos con el idioma que deseas y una captura de pantalla de lo que ves, y te ayudamos.',
     ],
     en: [
-      'You can change the language of the platform whenever you like: log in at https://educly.app/auth with the email you used for your purchase and, inside the platform, open the settings and choose the language you prefer.',
+      'You can change the language of the platform whenever you like: log in at {AUTH_URL} with the email you used for your purchase and, inside the platform, open the settings and choose the language you prefer.',
       "If you can't find the option, reply to us with the language you want and a screenshot of what you see, and we'll help you.",
     ],
     fr: [
-      "Tu peux changer la langue de la plateforme quand tu veux : connecte-toi sur https://educly.app/auth avec l'e-mail de ton achat puis, dans la plateforme, ouvre les paramètres et choisis la langue que tu préfères.",
+      "Tu peux changer la langue de la plateforme quand tu veux : connecte-toi sur {AUTH_URL} avec l'e-mail de ton achat puis, dans la plateforme, ouvre les paramètres et choisis la langue que tu préfères.",
       "Si tu ne trouves pas l'option, réponds-nous en indiquant la langue souhaitée avec une capture d'écran de ce que tu vois, et nous t'aiderons.",
     ],
   },
   PAST_DUE: {
     es: [
-      'Revisamos tu suscripción de EDUCLY: en este momento figura en atraso por falta de pago, por eso el acceso queda restringido hasta que el pago se procese.',
+      'Revisamos tu suscripción de {BRAND}: en este momento figura en atraso por falta de pago, por eso el acceso queda restringido hasta que el pago se procese.',
       '¿Deseas renovar tu acceso? Respóndenos y te orientamos.',
     ],
     en: [
-      'We checked your EDUCLY subscription: it is currently overdue because the payment did not go through, so access is restricted until the payment is processed.',
+      'We checked your {BRAND} subscription: it is currently overdue because the payment did not go through, so access is restricted until the payment is processed.',
       'Would you like to renew your access? Just reply and we will guide you.',
     ],
     fr: [
-      "Nous avons vérifié ton abonnement EDUCLY : il est actuellement en retard de paiement, l'accès est donc restreint jusqu'à ce que le paiement soit traité.",
+      "Nous avons vérifié ton abonnement {BRAND} : il est actuellement en retard de paiement, l'accès est donc restreint jusqu'à ce que le paiement soit traité.",
       'Souhaites-tu renouveler ton accès ? Réponds-nous et nous te guiderons.',
     ],
   },
   LINK_SENT: {
     es: [
-      'El enlace para cancelar tu suscripción ya fue enviado a tu correo. Búscalo en tu bandeja de entrada y también en las carpetas de spam o promociones (busca "EDUCLY").',
-      'Para que la cancelación se complete, abre el enlace y sigue todos los pasos hasta la confirmación final. El enlace es válido por 7 días.',
+      'El enlace para cancelar tu suscripción ya fue enviado a tu correo. Búscalo en tu bandeja de entrada y también en las carpetas de spam o promociones (busca "{BRAND}").',
+      'Para que la cancelación se complete, abre el enlace y sigue todos los pasos hasta la confirmación final. El enlace es válido por {CANCEL_LINK_DAYS} días.',
     ],
     en: [
-      'The link to cancel your subscription has already been sent to your email. Please check your inbox and also your spam or promotions folders (search for "EDUCLY").',
-      'To complete the cancellation, open the link and follow all the steps until the final confirmation. The link is valid for 7 days.',
+      'The link to cancel your subscription has already been sent to your email. Please check your inbox and also your spam or promotions folders (search for "{BRAND}").',
+      'To complete the cancellation, open the link and follow all the steps until the final confirmation. The link is valid for {CANCEL_LINK_DAYS} days.',
     ],
     fr: [
-      "Le lien pour annuler ton abonnement t'a déjà été envoyé par e-mail. Vérifie ta boîte de réception ainsi que les dossiers spam ou promotions (cherche « EDUCLY »).",
-      "Pour finaliser l'annulation, ouvre le lien et suis toutes les étapes jusqu'à la confirmation finale. Le lien est valable 7 jours.",
+      "Le lien pour annuler ton abonnement t'a déjà été envoyé par e-mail. Vérifie ta boîte de réception ainsi que les dossiers spam ou promotions (cherche « {BRAND} »).",
+      "Pour finaliser l'annulation, ouvre le lien et suis toutes les étapes jusqu'à la confirmation finale. Le lien est valable {CANCEL_LINK_DAYS} jours.",
     ],
   },
   ENC: {
-    es: ['Gracias por contactar con EDUCLY. Si necesitas más ayuda, aquí estamos para ayudarte.'],
-    en: ["Thank you for contacting EDUCLY. If you need any further assistance, we're here to help."],
-    fr: ["Merci d'avoir contacté EDUCLY. Si tu as besoin d'aide supplémentaire, nous sommes là pour t'aider."],
+    es: ['Gracias por contactar con {BRAND}. Si necesitas más ayuda, aquí estamos para ayudarte.'],
+    en: ["Thank you for contacting {BRAND}. If you need any further assistance, we're here to help."],
+    fr: ["Merci d'avoir contacté {BRAND}. Si tu as besoin d'aide supplémentaire, nous sommes là pour t'aider."],
   },
   O1: {
     es: [
-      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches EDUCLY al máximo.',
+      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches {BRAND} al máximo.',
       'En lugar de procesar el reembolso, podemos activar para ti estos beneficios exclusivos:',
-      '🎓 3 meses de acceso completo — US$ 87\n⭐ EDUCLY Premium — US$ 29\n🏆 12 Certificados Oficiales de IA — US$ 204\n📘 E-book exclusivo — US$ 90',
-      'Valor total: US$ 410\nTú pagas: US$ 0',
-      'Podrás seguir aprendiendo durante 3 meses, disfrutar de los recursos adicionales de Premium, obtener certificados que fortalecen tus conocimientos en IA y recibir el e-book exclusivo sin ningún costo adicional.',
+      '🎓 {OFFER_MONTHS} meses de acceso completo — US$ {OFFER_ACCESS_PRICE}\n⭐ {BRAND} Premium — US$ {OFFER_PREMIUM_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificados Oficiales de IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusivo — US$ {OFFER_EBOOK_PRICE}',
+      'Valor total: US$ {OFFER_O1_TOTAL}\nTú pagas: US$ 0',
+      'Podrás seguir aprendiendo durante {OFFER_MONTHS} meses, disfrutar de los recursos adicionales de Premium, obtener certificados que fortalecen tus conocimientos en IA y recibir el e-book exclusivo sin ningún costo adicional.',
       '¿Te gustaría aceptar esta oferta?',
     ],
     en: [
-      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of EDUCLY.',
+      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of {BRAND}.',
       'Instead of processing the refund, we can activate these exclusive benefits for you:',
-      '🎓 3 months of full access — US$ 87\n⭐ EDUCLY Premium — US$ 39\n🏆 12 Official AI Certificates — US$ 204\n📘 Exclusive e-book — US$ 90',
-      'Total value: US$ 420\nYou pay: US$ 0',
-      "You can continue learning for 3 months, enjoy Premium's additional resources, earn certificates that strengthen your AI knowledge, and receive the exclusive e-book at no extra cost.",
+      '🎓 {OFFER_MONTHS} months of full access — US$ {OFFER_ACCESS_PRICE}\n⭐ {BRAND} Premium — US$ {OFFER_PREMIUM_PRICE}\n🏆 {OFFER_CERT_COUNT} Official AI Certificates — US$ {OFFER_CERT_PRICE}\n📘 Exclusive e-book — US$ {OFFER_EBOOK_PRICE}',
+      'Total value: US$ {OFFER_O1_TOTAL}\nYou pay: US$ 0',
+      "You can continue learning for {OFFER_MONTHS} months, enjoy Premium's additional resources, earn certificates that strengthen your AI knowledge, and receive the exclusive e-book at no extra cost.",
       'Would you like to accept this offer?',
     ],
     fr: [
-      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'EDUCLY.",
+      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'{BRAND}.",
       'Au lieu de procéder au remboursement, nous pouvons activer pour toi ces avantages exclusifs :',
-      "🎓 3 mois d'accès complet — US$ 87\n⭐ EDUCLY Premium — US$ 39\n🏆 12 Certificats Officiels en IA — US$ 204\n📘 E-book exclusif — US$ 90",
-      'Valeur totale : US$ 420\nTu paies : US$ 0',
-      "Tu pourras continuer à apprendre pendant 3 mois, profiter des ressources supplémentaires de Premium, obtenir des certificats qui renforcent tes connaissances en IA et recevoir l'e-book exclusif sans frais supplémentaires.",
+      "🎓 {OFFER_MONTHS} mois d'accès complet — US$ {OFFER_ACCESS_PRICE}\n⭐ {BRAND} Premium — US$ {OFFER_PREMIUM_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificats Officiels en IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusif — US$ {OFFER_EBOOK_PRICE}",
+      'Valeur totale : US$ {OFFER_O1_TOTAL}\nTu paies : US$ 0',
+      "Tu pourras continuer à apprendre pendant {OFFER_MONTHS} mois, profiter des ressources supplémentaires de Premium, obtenir des certificats qui renforcent tes connaissances en IA et recevoir l'e-book exclusif sans frais supplémentaires.",
       'Souhaites-tu accepter cette offre ?',
     ],
   },
   O2: {
     es: [
-      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches EDUCLY al máximo.',
+      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches {BRAND} al máximo.',
       'En lugar de procesar el reembolso, podemos activar estos beneficios exclusivos:',
-      '🎓 3 meses de acceso completo — US$ 87\n🤖 AI Pack — US$ 29\n🏆 12 Certificados Oficiales de IA — US$ 204\n📘 E-book exclusivo — US$ 90',
-      'Valor total: US$ 410\nTú pagas: US$ 0',
-      'Podrás seguir estudiando durante 3 meses, usar las herramientas integradas del AI Pack, obtener certificados que fortalecen tu especialización en IA y recibir el e-book exclusivo sin pagar nada por estos beneficios.',
+      '🎓 {OFFER_MONTHS} meses de acceso completo — US$ {OFFER_ACCESS_PRICE}\n🤖 AI Pack — US$ {OFFER_AIPACK_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificados Oficiales de IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusivo — US$ {OFFER_EBOOK_PRICE}',
+      'Valor total: US$ {OFFER_O2_TOTAL}\nTú pagas: US$ 0',
+      'Podrás seguir estudiando durante {OFFER_MONTHS} meses, usar las herramientas integradas del AI Pack, obtener certificados que fortalecen tu especialización en IA y recibir el e-book exclusivo sin pagar nada por estos beneficios.',
       '¿Te gustaría aceptar esta oferta?',
     ],
     en: [
-      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of EDUCLY.',
+      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of {BRAND}.',
       'Instead of processing the refund, we can activate these exclusive benefits:',
-      '🎓 3 months of full access — US$ 87\n🤖 AI Pack — US$ 29\n🏆 12 Official AI Certificates — US$ 204\n📘 Exclusive e-book — US$ 90',
-      'Total value: US$ 410\nYou pay: US$ 0',
-      "You can continue studying for 3 months, use the AI Pack's integrated tools, earn certificates that strengthen your AI specialization, and receive the exclusive e-book without paying anything for these benefits.",
+      '🎓 {OFFER_MONTHS} months of full access — US$ {OFFER_ACCESS_PRICE}\n🤖 AI Pack — US$ {OFFER_AIPACK_PRICE}\n🏆 {OFFER_CERT_COUNT} Official AI Certificates — US$ {OFFER_CERT_PRICE}\n📘 Exclusive e-book — US$ {OFFER_EBOOK_PRICE}',
+      'Total value: US$ {OFFER_O2_TOTAL}\nYou pay: US$ 0',
+      "You can continue studying for {OFFER_MONTHS} months, use the AI Pack's integrated tools, earn certificates that strengthen your AI specialization, and receive the exclusive e-book without paying anything for these benefits.",
       'Would you like to accept this offer?',
     ],
     fr: [
-      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'EDUCLY.",
+      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'{BRAND}.",
       'Au lieu de procéder au remboursement, nous pouvons activer ces avantages exclusifs :',
-      "🎓 3 mois d'accès complet — US$ 87\n🤖 AI Pack — US$ 29\n🏆 12 Certificats Officiels en IA — US$ 204\n📘 E-book exclusif — US$ 90",
-      'Valeur totale : US$ 410\nTu paies : US$ 0',
-      "Tu pourras continuer à étudier pendant 3 mois, utiliser les outils intégrés de l'AI Pack, obtenir des certificats qui renforcent ta spécialisation en IA et recevoir l'e-book exclusif sans rien payer pour ces avantages.",
+      "🎓 {OFFER_MONTHS} mois d'accès complet — US$ {OFFER_ACCESS_PRICE}\n🤖 AI Pack — US$ {OFFER_AIPACK_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificats Officiels en IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusif — US$ {OFFER_EBOOK_PRICE}",
+      'Valeur totale : US$ {OFFER_O2_TOTAL}\nTu paies : US$ 0',
+      "Tu pourras continuer à étudier pendant {OFFER_MONTHS} mois, utiliser les outils intégrés de l'AI Pack, obtenir des certificats qui renforcent ta spécialisation en IA et recevoir l'e-book exclusif sans rien payer pour ces avantages.",
       'Souhaites-tu accepter cette offre ?',
     ],
   },
   O3: {
     es: [
-      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches EDUCLY al máximo.',
+      'Entendemos tu solicitud y queremos presentarte una alternativa especial, totalmente GRATUITA, para que aproveches {BRAND} al máximo.',
       'En lugar de procesar el reembolso, podemos activar estos beneficios exclusivos que preparamos especialmente para ti:',
-      '🎓 3 meses de acceso completo — US$ 87\n🏆 12 Certificados Oficiales de IA — US$ 204\n📘 E-book exclusivo — US$ 90',
-      'Valor total: US$ 381\nTú pagas: US$ 0',
-      'Así podrás continuar tus estudios durante 3 meses más, obtener certificados que fortalecen tu formación y especialización en inteligencia artificial y recibir un e-book exclusivo, sin pagar nada por estos beneficios.',
-      'Queremos que tengas la oportunidad de aprovechar al máximo todo lo que EDUCLY tiene para ofrecer.',
+      '🎓 {OFFER_MONTHS} meses de acceso completo — US$ {OFFER_ACCESS_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificados Oficiales de IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusivo — US$ {OFFER_EBOOK_PRICE}',
+      'Valor total: US$ {OFFER_O3_TOTAL}\nTú pagas: US$ 0',
+      'Así podrás continuar tus estudios durante {OFFER_MONTHS} meses más, obtener certificados que fortalecen tu formación y especialización en inteligencia artificial y recibir un e-book exclusivo, sin pagar nada por estos beneficios.',
+      'Queremos que tengas la oportunidad de aprovechar al máximo todo lo que {BRAND} tiene para ofrecer.',
       '¿Te gustaría aceptar esta oferta especial totalmente GRATUITA?',
     ],
     en: [
-      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of EDUCLY.',
+      'We understand your request and would like to present a special, completely FREE alternative so you can get the most out of {BRAND}.',
       'Instead of processing the refund, we can activate these exclusive benefits that we have prepared especially for you:',
-      '🎓 3 months of full access — US$ 87\n🏆 12 Official AI Certificates — US$ 204\n📘 Exclusive e-book — US$ 90',
-      'Total value: US$ 381\nYou pay: US$ 0',
-      'This way, you can continue your studies for 3 more months, earn certificates that strengthen your training and specialization in artificial intelligence, and receive an exclusive e-book, without paying anything for these benefits.',
-      'We want you to have the opportunity to make the most of everything EDUCLY has to offer.',
+      '🎓 {OFFER_MONTHS} months of full access — US$ {OFFER_ACCESS_PRICE}\n🏆 {OFFER_CERT_COUNT} Official AI Certificates — US$ {OFFER_CERT_PRICE}\n📘 Exclusive e-book — US$ {OFFER_EBOOK_PRICE}',
+      'Total value: US$ {OFFER_O3_TOTAL}\nYou pay: US$ 0',
+      'This way, you can continue your studies for {OFFER_MONTHS} more months, earn certificates that strengthen your training and specialization in artificial intelligence, and receive an exclusive e-book, without paying anything for these benefits.',
+      'We want you to have the opportunity to make the most of everything {BRAND} has to offer.',
       'Would you like to accept this completely FREE special offer?',
     ],
     fr: [
-      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'EDUCLY.",
+      "Nous comprenons ta demande et souhaitons te proposer une alternative spéciale, entièrement GRATUITE, pour que tu profites pleinement d'{BRAND}.",
       'Au lieu de procéder au remboursement, nous pouvons activer ces avantages exclusifs que nous avons préparés spécialement pour toi :',
-      "🎓 3 mois d'accès complet — US$ 87\n🏆 12 Certificats Officiels en IA — US$ 204\n📘 E-book exclusif — US$ 90",
-      'Valeur totale : US$ 381\nTu paies : US$ 0',
-      "Ainsi, tu pourras poursuivre tes études pendant 3 mois de plus, obtenir des certificats qui renforcent ta formation et ta spécialisation en intelligence artificielle et recevoir un e-book exclusif, sans rien payer pour ces avantages.",
-      "Nous voulons que tu aies l'occasion de profiter pleinement de tout ce qu'EDUCLY a à offrir.",
+      "🎓 {OFFER_MONTHS} mois d'accès complet — US$ {OFFER_ACCESS_PRICE}\n🏆 {OFFER_CERT_COUNT} Certificats Officiels en IA — US$ {OFFER_CERT_PRICE}\n📘 E-book exclusif — US$ {OFFER_EBOOK_PRICE}",
+      'Valeur totale : US$ {OFFER_O3_TOTAL}\nTu paies : US$ 0',
+      "Ainsi, tu pourras poursuivre tes études pendant {OFFER_MONTHS} mois de plus, obtenir des certificats qui renforcent ta formation et ta spécialisation en intelligence artificielle et recevoir un e-book exclusif, sans rien payer pour ces avantages.",
+      "Nous voulons que tu aies l'occasion de profiter pleinement de tout ce qu'{BRAND} a à offrir.",
       'Souhaites-tu accepter cette offre spéciale entièrement GRATUITE ?',
     ],
   },
   RS: {
     es: [
       'Gracias por tu respuesta. Lamentamos que la primera propuesta no haya cumplido tus expectativas.',
-      'Después de revisar tu caso, queremos ofrecerte una segunda alternativa excepcional: un reembolso del 60% del valor pagado, al mismo método de pago que utilizaste. Según tu banco, puede tardar de 10 a 15 días hábiles en reflejarse.',
+      'Después de revisar tu caso, queremos ofrecerte una segunda alternativa excepcional: un reembolso del {RS_PERCENT}% del valor pagado, al mismo método de pago que utilizaste. Según tu banco, puede tardar de {RS_BANK_MIN} a {RS_BANK_MAX} días hábiles en reflejarse.',
       'Además, mantendrás tu acceso a la plataforma, los cursos, los materiales y los recursos hasta el final del período que ya pagaste.',
-      '¿Podrías confirmarnos si aceptas el reembolso del 60%?',
+      '¿Podrías confirmarnos si aceptas el reembolso del {RS_PERCENT}%?',
     ],
     en: [
       "Thank you for your reply. We're sorry the first proposal didn't meet your expectations.",
-      "After reviewing your case, we'd like to offer you a second, exceptional alternative: a 60% refund of the amount paid, returned to the same payment method you used. Depending on your bank, it may take 10 to 15 business days to appear.",
+      "After reviewing your case, we'd like to offer you a second, exceptional alternative: a {RS_PERCENT}% refund of the amount paid, returned to the same payment method you used. Depending on your bank, it may take {RS_BANK_MIN} to {RS_BANK_MAX} business days to appear.",
       'You will also keep your access to the platform, courses, materials and resources until the end of the period you have already paid for.',
-      'Could you confirm that you accept the 60% refund?',
+      'Could you confirm that you accept the {RS_PERCENT}% refund?',
     ],
     fr: [
       "Merci pour ta réponse. Nous sommes désolés que la première proposition n'ait pas répondu à tes attentes.",
-      "Après avoir étudié ton cas, nous souhaitons te proposer une deuxième alternative exceptionnelle : un remboursement de 60 % du montant payé, sur le même moyen de paiement que celui que tu as utilisé. Selon ta banque, le délai peut être de 10 à 15 jours ouvrés.",
+      "Après avoir étudié ton cas, nous souhaitons te proposer une deuxième alternative exceptionnelle : un remboursement de {RS_PERCENT} % du montant payé, sur le même moyen de paiement que celui que tu as utilisé. Selon ta banque, le délai peut être de {RS_BANK_MIN} à {RS_BANK_MAX} jours ouvrés.",
       "Tu conserveras également ton accès à la plateforme, aux cours, aux supports et aux ressources jusqu'à la fin de la période déjà payée.",
-      'Peux-tu nous confirmer que tu acceptes le remboursement de 60 % ?',
+      'Peux-tu nous confirmer que tu acceptes le remboursement de {RS_PERCENT} % ?',
     ],
   },
   METHODS: {
@@ -501,32 +515,32 @@ const FIXED: Partial<Record<CaseId, Texts>> = {
     fr: ["Les moyens de paiement disponibles s'affichent sur la page de paiement de notre site avant que tu confirmes le paiement ; tu peux y vérifier si le tien est accepté.", 'Les paiements se font en dollars américains et ta banque convertit le montant dans ta devise.'],
   },
   CONTACT: {
-    es: ['Nuestra atención es solo por correo electrónico, por esta misma dirección. EDUCLY no hace llamadas ni usa WhatsApp para contactar a los alumnos ni para enviar ofertas.', 'Puedes responder a este correo con lo que necesites y te ayudamos por aquí.'],
-    en: ['Our support is provided only by email, through this same address. EDUCLY does not make phone calls and does not use WhatsApp to contact students or to send offers.', "You can reply to this email with whatever you need and we'll help you here."],
-    fr: ["Notre support se fait uniquement par e-mail, à cette même adresse. EDUCLY ne passe pas d'appels et n'utilise pas WhatsApp pour contacter les élèves ou envoyer des offres.", "Tu peux répondre à cet e-mail avec ce dont tu as besoin et nous t'aiderons ici."],
+    es: ['Nuestra atención es solo por correo electrónico, por esta misma dirección. {BRAND} no hace llamadas ni usa WhatsApp para contactar a los alumnos ni para enviar ofertas.', 'Puedes responder a este correo con lo que necesites y te ayudamos por aquí.'],
+    en: ['Our support is provided only by email, through this same address. {BRAND} does not make phone calls and does not use WhatsApp to contact students or to send offers.', "You can reply to this email with whatever you need and we'll help you here."],
+    fr: ["Notre support se fait uniquement par e-mail, à cette même adresse. {BRAND} ne passe pas d'appels et n'utilise pas WhatsApp pour contacter les élèves ou envoyer des offres.", "Tu peux répondre à cet e-mail avec ce dont tu as besoin et nous t'aiderons ici."],
   },
   INVOICE: {
-    es: ['EDUCLY no emite facturas. Los datos de tu compra están en el comprobante de pago que recibiste por correo electrónico.'],
-    en: ['EDUCLY does not issue invoices. The details of your purchase are on the payment receipt you received by email.'],
-    fr: ["EDUCLY n'émet pas de factures. Les détails de ton achat figurent sur le justificatif de paiement que tu as reçu par e-mail."],
+    es: ['{BRAND} no emite facturas. Los datos de tu compra están en el comprobante de pago que recibiste por correo electrónico.'],
+    en: ['{BRAND} does not issue invoices. The details of your purchase are on the payment receipt you received by email.'],
+    fr: ["{BRAND} n'émet pas de factures. Les détails de ton achat figurent sur le justificatif de paiement que tu as reçu par e-mail."],
   },
 };
 
-const ACCESS: Record<Lang, (email: string) => string[]> = {
-  es: (e) => [
+const ACCESS: Record<Lang, string[]> = {
+  es: [
     'Entrar es muy sencillo, desde el navegador del celular o la computadora (no hay app en las tiendas):',
-    `1. Abre https://educly.app/auth\n2. Escribe el correo de tu compra: ${e}\n3. Si no tienes contraseña, toca "Olvidé mi contraseña" y te llegará un correo para crearla (revisa también el spam).\n4. Ya dentro, las clases van en orden, paso a paso, y puedes avanzar a tu ritmo.`,
-    'Si la página no carga, abre https://educly.app/reset-cache y vuelve a entrar. Si aun así no puedes, respóndenos con una captura de pantalla.',
+    '1. Abre {AUTH_URL}\n2. Escribe el correo de tu compra: {EMAIL}\n3. Si no tienes contraseña, toca "Olvidé mi contraseña" y te llegará un correo para crearla (revisa también el spam).\n4. Ya dentro, las clases van en orden, paso a paso, y puedes avanzar a tu ritmo.',
+    'Si la página no carga, abre {RESET_CACHE_URL} y vuelve a entrar. Si aun así no puedes, respóndenos con una captura de pantalla.',
   ],
-  en: (e) => [
+  en: [
     'Getting in is easy, from the browser on your phone or computer (there is no app in the stores):',
-    `1. Open https://educly.app/auth\n2. Enter the email used for your purchase: ${e}\n3. If you don't have a password, tap "Forgot my password" and you'll get an email to create one (please check spam too).\n4. Once inside, the lessons are in order, step by step, and you can go at your own pace.`,
-    "If the page doesn't load, open https://educly.app/reset-cache and sign in again. If you still can't get in, please reply with a screenshot.",
+    '1. Open {AUTH_URL}\n2. Enter the email used for your purchase: {EMAIL}\n3. If you don\'t have a password, tap "Forgot my password" and you\'ll get an email to create one (please check spam too).\n4. Once inside, the lessons are in order, step by step, and you can go at your own pace.',
+    "If the page doesn't load, open {RESET_CACHE_URL} and sign in again. If you still can't get in, please reply with a screenshot.",
   ],
-  fr: (e) => [
+  fr: [
     "Se connecter est très simple, depuis le navigateur du téléphone ou de l'ordinateur (il n'y a pas d'application dans les stores) :",
-    `1. Ouvre https://educly.app/auth\n2. Saisis l'adresse e-mail de ton achat : ${e}\n3. Si tu n'as pas de mot de passe, clique sur « Mot de passe oublié » et tu recevras un e-mail pour le créer (pense à vérifier les spams).\n4. Une fois connecté(e), les leçons sont dans l'ordre, pas à pas, et tu avances à ton rythme.`,
-    "Si la page ne se charge pas, ouvre https://educly.app/reset-cache puis reconnecte-toi. Si cela ne fonctionne toujours pas, réponds-nous avec une capture d'écran.",
+    "1. Ouvre {AUTH_URL}\n2. Saisis l'adresse e-mail de ton achat : {EMAIL}\n3. Si tu n'as pas de mot de passe, clique sur « Mot de passe oublié » et tu recevras un e-mail pour le créer (pense à vérifier les spams).\n4. Une fois connecté(e), les leçons sont dans l'ordre, pas à pas, et tu avances à ton rythme.",
+    "Si la page ne se charge pas, ouvre {RESET_CACHE_URL} puis reconnecte-toi. Si cela ne fonctionne toujours pas, réponds-nous avec une capture d'écran.",
   ],
   ...EXTRA_ACCESS,
 };
@@ -575,8 +589,8 @@ function nextCharge(s: ConversationSnapshot): string | null {
   return s.panel.nextCharge?.match(/\d{2}\/\d{2}\/\d{4}/)?.[0] ?? null;
 }
 
-function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date): string {
-  const { status } = computeFacts(s.panel, now);
+function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date, guaranteeDays: number = DEFAULT_VARS.guaranteeDays): string {
+  const { status } = computeFacts(s.panel, now, guaranteeDays);
   if (status === 'cancelled' || status === 'scheduled') {
     return {
       es: 'Tu suscripción ya figura como cancelada, así que no habrá nuevas renovaciones ni cobros.',
@@ -597,13 +611,13 @@ function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date): st
 export type CancelLinkStep = 'send' | 'sent';
 
 const TERMS: Record<FullLang, string> = {
-  es: `Puedes consultar nuestros términos aquí:\n${TERMS_LINKS.join('\n')}`,
-  en: `You can review our terms here:\n${TERMS_LINKS.join('\n')}`,
-  fr: `Tu peux consulter nos conditions ici :\n${TERMS_LINKS.join('\n')}`,
+  es: 'Puedes consultar nuestros términos aquí:\n{TERMS_LINKS}',
+  en: 'You can review our terms here:\n{TERMS_LINKS}',
+  fr: 'Tu peux consulter nos conditions ici :\n{TERMS_LINKS}',
 };
 
 /** Última frase sobre o cancelamento: link a caminho, link já enviado ou assinatura já cancelada. */
-function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date, link?: CancelLinkStep): string | undefined {
+function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date, link?: CancelLinkStep, guaranteeDays: number = DEFAULT_VARS.guaranteeDays): string | undefined {
   if (link === 'send') {
     return {
       es: 'Te enviamos el enlace de cancelación en un correo aparte para que puedas evitar las próximas renovaciones.',
@@ -618,7 +632,7 @@ function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date
       fr: "Le lien pour annuler ton abonnement t'a déjà été envoyé par e-mail ; vérifie ta boîte de réception et tes spams.",
     }[lang];
   }
-  const { status } = computeFacts(s.panel, now);
+  const { status } = computeFacts(s.panel, now, guaranteeDays);
   if (status === 'cancelled' || status === 'scheduled') {
     return {
       es: 'Tu suscripción ya figura como cancelada, así que no habrá nuevos cobros.',
@@ -637,48 +651,126 @@ const CANCEL_VS_REFUND: Record<FullLang, string> = {
 
 /** Quem diz que não reconhece a cobrança: lembrar como funciona a assinatura (UVP), sem citar valores. */
 const UVP: Record<FullLang, string> = {
-  es: 'EDUCLY funciona con una suscripción mensual: las condiciones, el valor y la renovación automática cada 30 días se muestran en la página de pago y se aceptan antes del primer pago. Por eso, después del primer pago aparecen las renovaciones mensuales.',
-  en: 'EDUCLY works with a monthly subscription: the conditions, the price and the automatic renewal every 30 days are shown on the payment page and accepted before the first payment. That is why monthly renewals appear after the first payment.',
-  fr: "EDUCLY fonctionne avec un abonnement mensuel : les conditions, le prix et le renouvellement automatique tous les 30 jours sont affichés sur la page de paiement et acceptés avant le premier paiement. C'est pourquoi des renouvellements mensuels apparaissent après le premier paiement.",
+  es: '{BRAND} funciona con una suscripción mensual: las condiciones, el valor y la renovación automática cada {BILLING_CYCLE_DAYS} días se muestran en la página de pago y se aceptan antes del primer pago. Por eso, después del primer pago aparecen las renovaciones mensuales.',
+  en: '{BRAND} works with a monthly subscription: the conditions, the price and the automatic renewal every {BILLING_CYCLE_DAYS} days are shown on the payment page and accepted before the first payment. That is why monthly renewals appear after the first payment.',
+  fr: "{BRAND} fonctionne avec un abonnement mensuel : les conditions, le prix et le renouvellement automatique tous les {BILLING_CYCLE_DAYS} jours sont affichés sur la page de paiement et acceptés avant le premier paiement. C'est pourquoi des renouvellements mensuels apparaissent après le premier paiement.",
 };
 
 const HOW: Record<Lang, { what: string; learn: string; buyer: string; lead: string }> = {
   es: {
-    what: 'EDUCLY es un programa en línea para aprender a usar la Inteligencia Artificial de forma práctica, paso a paso, aunque nunca la hayas usado. La ruta principal dura 28 días, con lecciones cortas de unos 15 minutos al día, desde el navegador del celular o la computadora.',
+    what: '{BRAND} es un programa en línea para aprender a usar la Inteligencia Artificial de forma práctica, paso a paso, aunque nunca la hayas usado. La ruta principal dura {PATH_DAYS} días, con lecciones cortas de unos {DAILY_MINUTES} minutos al día, desde el navegador del celular o la computadora.',
     learn: 'Aprendes a usar la IA para crear contenido, redactar textos, organizar tareas, generar imágenes, automatizar actividades y descubrir nuevas herramientas, tanto en tu vida personal como profesional. Todo es muy práctico y los resultados dependen de tu dedicación.',
-    buyer: 'Para empezar, entra en https://educly.app/auth con el correo de tu compra, ve a las rutas de aprendizaje y sigue las lecciones en orden, desde la primera. Si no encuentras las lecciones, envíanos una captura de pantalla y te orientamos.',
+    buyer: 'Para empezar, entra en {AUTH_URL} con el correo de tu compra, ve a las rutas de aprendizaje y sigue las lecciones en orden, desde la primera. Si no encuentras las lecciones, envíanos una captura de pantalla y te orientamos.',
     lead: 'Es una suscripción mensual de pago que se renueva sola. El valor y las formas de pago aparecen en la página de pago, antes de confirmar. No es un empleo ni una fuente de ingresos.',
   },
   en: {
-    what: 'EDUCLY is an online program to learn how to use Artificial Intelligence in a practical way, step by step, even if you have never used it before. The main path lasts 28 days, with short lessons of about 15 minutes a day, in the browser on your phone or computer.',
+    what: '{BRAND} is an online program to learn how to use Artificial Intelligence in a practical way, step by step, even if you have never used it before. The main path lasts {PATH_DAYS} days, with short lessons of about {DAILY_MINUTES} minutes a day, in the browser on your phone or computer.',
     learn: 'You learn to use AI to create content, write texts, organize tasks, generate images, automate activities and discover new tools, both in your personal and professional life. Everything is very practical, and the results depend on your dedication.',
-    buyer: "To start, log in at https://educly.app/auth with the email you used for your purchase, go to the learning paths and follow the lessons in order, starting with the first one. If you can't find the lessons, send us a screenshot and we'll guide you.",
+    buyer: "To start, log in at {AUTH_URL} with the email you used for your purchase, go to the learning paths and follow the lessons in order, starting with the first one. If you can't find the lessons, send us a screenshot and we'll guide you.",
     lead: 'It is a paid monthly subscription that renews automatically. The price and the payment methods are shown on the payment page before you confirm anything. It is not a job or a source of income.',
   },
   fr: {
-    what: "EDUCLY est un programme en ligne pour apprendre à utiliser l'Intelligence Artificielle de façon pratique, étape par étape, même si tu ne l'as jamais utilisée. Le parcours principal dure 28 jours, avec des leçons courtes d'environ 15 minutes par jour, depuis le navigateur du téléphone ou de l'ordinateur.",
+    what: "{BRAND} est un programme en ligne pour apprendre à utiliser l'Intelligence Artificielle de façon pratique, étape par étape, même si tu ne l'as jamais utilisée. Le parcours principal dure {PATH_DAYS} jours, avec des leçons courtes d'environ {DAILY_MINUTES} minutes par jour, depuis le navigateur du téléphone ou de l'ordinateur.",
     learn: "Tu apprends à utiliser l'IA pour créer du contenu, rédiger des textes, organiser des tâches, générer des images, automatiser des activités et découvrir de nouveaux outils, dans ta vie personnelle comme professionnelle. Tout est très pratique et les résultats dépendent de ton implication.",
-    buyer: "Pour commencer, connecte-toi sur https://educly.app/auth avec l'e-mail de ton achat, va dans les parcours d'apprentissage et suis les leçons dans l'ordre, à partir de la première. Si tu ne trouves pas les leçons, envoie-nous une capture d'écran et nous t'orienterons.",
+    buyer: "Pour commencer, connecte-toi sur {AUTH_URL} avec l'e-mail de ton achat, va dans les parcours d'apprentissage et suis les leçons dans l'ordre, à partir de la première. Si tu ne trouves pas les leçons, envoie-nous une capture d'écran et nous t'orienterons.",
     lead: "C'est un abonnement mensuel payant qui se renouvelle automatiquement. Le prix et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation. Ce n'est pas un emploi ni une source de revenus.",
   },
   ...EXTRA_HOW,
 };
 
-/** Monta o texto do caso. null = este caso não pode sair com estes dados. */
-export function renderCase(id: CaseId, lang: Lang, s: ConversationSnapshot, now: Date = new Date(), link?: CancelLinkStep): string | null {
+const RFP_BODY: Record<FullLang, string[]> = {
+  es: [
+    'Gracias por contactarnos. Entendemos tu solicitud y queremos ser totalmente transparentes contigo.',
+    'Según los Términos y Condiciones aceptados en el momento de la compra, el reembolso puede solicitarse dentro de los {GUARANTEE_DAYS} días posteriores a la compra inicial. Como ese plazo ya ha pasado, lamentablemente no podemos realizar el reembolso.',
+  ],
+  en: [
+    'Thank you for contacting us. We understand your request and want to be fully transparent with you.',
+    'Under the Terms and Conditions accepted at the time of purchase, refunds can be requested within {GUARANTEE_DAYS} days of the initial purchase. As that period has already passed, unfortunately we are unable to process a refund.',
+  ],
+  fr: [
+    'Merci de nous avoir contactés. Nous comprenons ta demande et voulons être totalement transparents avec toi.',
+    "Selon les Conditions générales acceptées au moment de l'achat, le remboursement peut être demandé dans les {GUARANTEE_DAYS} jours suivant l'achat initial. Ce délai étant dépassé, nous ne pouvons malheureusement pas effectuer le remboursement.",
+  ],
+};
+
+const RBR_BODY: Record<FullLang, string[]> = {
+  es: [
+    'Gracias por contactarnos. Entendemos tu preocupación y queremos explicártelo con claridad.',
+    '{BRAND} funciona con una suscripción mensual que se renueva automáticamente cada {BILLING_CYCLE_DAYS} días hasta que la canceles. Los {PATH_DAYS} días corresponden a la duración del programa de entrenamiento, no a la duración de la suscripción.',
+    'El último cobro en tu cuenta corresponde a esta renovación mensual automática. Las renovaciones procesadas correctamente no son elegibles para reembolso.',
+    'Cancelar y reembolsar son procedimientos diferentes: cancelar evita las próximas renovaciones, pero no devuelve los montos ya cobrados.',
+  ],
+  en: [
+    'Thank you for contacting us. We understand your concern and want to explain it clearly.',
+    '{BRAND} works with a monthly subscription that renews automatically every {BILLING_CYCLE_DAYS} days until you cancel it. The {PATH_DAYS} days refer to the length of the training program, not to the duration of the subscription.',
+    'The last charge on your account corresponds to this automatic monthly renewal. Renewals that have been correctly processed are not eligible for a refund.',
+    'Cancelling and refunding are different procedures: cancelling stops future renewals, but it does not refund amounts already charged.',
+  ],
+  fr: [
+    'Merci de nous avoir contactés. Nous comprenons ton inquiétude et voulons te l’expliquer clairement.',
+    "{BRAND} fonctionne avec un abonnement mensuel qui se renouvelle automatiquement tous les {BILLING_CYCLE_DAYS} jours jusqu'à ce que tu l'annules. Les {PATH_DAYS} jours correspondent à la durée du programme de formation, et non à la durée de l'abonnement.",
+    'Le dernier prélèvement sur ton compte correspond à ce renouvellement mensuel automatique. Les renouvellements correctement effectués ne sont pas éligibles à un remboursement.',
+    "L'annulation et le remboursement sont deux démarches différentes : annuler empêche les prochains renouvellements, mais ne rembourse pas les montants déjà prélevés.",
+  ],
+};
+
+/** Texto padrão (corpo sem saudação, com placeholders {VAR}) para exibir no editor de Opções. */
+export function getDefaultTemplateBody(id: CaseId, lang: Lang): string | null {
   const fixed = isFullLang(lang) ? FIXED[id]?.[lang] : extraFixedText(id, lang as ExtraLang);
-  if (fixed) return join(lang, ...fixed);
-  const bought = s.panel.state === 'loaded';
-
-  if (id === 'ACCESS') return s.panel.accountEmail === s.ticket.email ? join(lang, ...ACCESS[lang](s.ticket.email)) : null;
-
+  if (fixed) return fixed.join('\n\n');
+  if (id === 'ACCESS') return ACCESS[lang].join('\n\n');
   if (id === 'HOW') {
     const h = HOW[lang];
-    return join(lang, h.what, h.learn, bought && s.panel.accountEmail === s.ticket.email ? h.buyer : h.lead);
+    return [h.what, h.learn, h.lead].join('\n\n');
+  }
+  if (!isFullLang(lang)) return null;
+  if (id === 'RFP') return [...RFP_BODY[lang], CANCEL_VS_REFUND[lang], TERMS[lang]].join('\n\n');
+  if (id === 'RBR') return [...RBR_BODY[lang], TERMS[lang]].join('\n\n');
+  return null;
+}
+
+/** Indica se o par (caso, idioma) possui texto editável no banco de respostas. */
+export const isEditableCase = (id: CaseId, lang: Lang): boolean => getDefaultTemplateBody(id, lang) !== null;
+
+/** Gera pré-visualização da resposta (saudação + corpo personalizado ou padrão, com variáveis resolvidas). */
+export function previewCase(id: CaseId, lang: Lang, customization?: BotCustomization, sampleEmail = 'cliente@exemplo.com'): string | null {
+  const custom = customization ?? DEFAULT_CUSTOMIZATION;
+  const body = custom.templates[id]?.[lang]?.trim() || getDefaultTemplateBody(id, lang);
+  if (!body) return null;
+  return join(custom.vars, lang, { EMAIL: sampleEmail }, body);
+}
+
+/** Monta o texto do caso. null = este caso não pode sair com estes dados. */
+export function renderCase(
+  id: CaseId,
+  lang: Lang,
+  s: ConversationSnapshot,
+  now: Date = new Date(),
+  link?: CancelLinkStep,
+  customization?: BotCustomization,
+): string | null {
+  const custom = customization ?? DEFAULT_CUSTOMIZATION;
+  const vars = custom.vars;
+  const override = custom.templates[id]?.[lang]?.trim();
+  const extra = s.ticket.email ? { EMAIL: s.ticket.email } : undefined;
+
+  const fixed = isFullLang(lang) ? FIXED[id]?.[lang] : extraFixedText(id, lang as ExtraLang);
+  if (fixed) return override ? join(vars, lang, extra, override) : join(vars, lang, extra, ...fixed);
+  const bought = s.panel.state === 'loaded';
+
+  if (id === 'ACCESS') {
+    if (s.panel.accountEmail !== s.ticket.email) return null;
+    return override ? join(vars, lang, extra, override) : join(vars, lang, extra, ...ACCESS[lang]);
+  }
+
+  if (id === 'HOW') {
+    if (override) return join(vars, lang, extra, override);
+    const h = HOW[lang];
+    return join(vars, lang, extra, h.what, h.learn, bought && s.panel.accountEmail === s.ticket.email ? h.buyer : h.lead);
   }
 
   if (!isFullLang(lang)) return null;
-  const facts = computeFacts(s.panel, now);
+  const facts = computeFacts(s.panel, now, vars.guaranteeDays);
 
   if (id === 'EXP' || id === 'RENEW') {
     if (!s.panel.payments.length || s.panel.payments.some((p) => !p.amount || !p.currency)) return null;
@@ -695,28 +787,20 @@ export function renderCase(id: CaseId, lang: Lang, s: ConversationSnapshot, now:
     }[lang];
     const doesNotRecognize = has('notMe', s.pendingText) || has('charged', s.pendingText);
     return id === 'EXP'
-      ? join(lang, intro, list, doesNotRecognize && UVP[lang], renewalSentence(s, lang, now), outro)
-      : join(lang, renewalSentence(s, lang, now));
+      ? join(vars, lang, extra, intro, list, doesNotRecognize && UVP[lang], renewalSentence(s, lang, now, vars.guaranteeDays), outro)
+      : join(vars, lang, extra, renewalSentence(s, lang, now, vars.guaranteeDays));
   }
 
   if (id === 'RFP') {
     if (facts.withinGuarantee !== false) return null;
-    const body = {
-      es: ['Gracias por contactarnos. Entendemos tu solicitud y queremos ser totalmente transparentes contigo.', 'Según los Términos y Condiciones aceptados en el momento de la compra, el reembolso puede solicitarse dentro de los 14 días posteriores a la compra inicial. Como ese plazo ya ha pasado, lamentablemente no podemos realizar el reembolso.'],
-      en: ['Thank you for contacting us. We understand your request and want to be fully transparent with you.', 'Under the Terms and Conditions accepted at the time of purchase, refunds can be requested within 14 days of the initial purchase. As that period has already passed, unfortunately we are unable to process a refund.'],
-      fr: ['Merci de nous avoir contactés. Nous comprenons ta demande et voulons être totalement transparents avec toi.', "Selon les Conditions générales acceptées au moment de l'achat, le remboursement peut être demandé dans les 14 jours suivant l'achat initial. Ce délai étant dépassé, nous ne pouvons malheureusement pas effectuer le remboursement."],
-    }[lang];
-    return join(lang, ...body, CANCEL_VS_REFUND[lang], cancelStatusSentence(s, lang, now, link), TERMS[lang]);
+    if (override) return join(vars, lang, extra, override, cancelStatusSentence(s, lang, now, link, vars.guaranteeDays));
+    return join(vars, lang, extra, ...RFP_BODY[lang], CANCEL_VS_REFUND[lang], cancelStatusSentence(s, lang, now, link, vars.guaranteeDays), TERMS[lang]);
   }
 
   if (id === 'RBR') {
     if (!facts.lastChargeIsRenewal) return null;
-    const body = {
-      es: ['Gracias por contactarnos. Entendemos tu preocupación y queremos explicártelo con claridad.', 'EDUCLY funciona con una suscripción mensual que se renueva automáticamente cada 30 días hasta que la canceles. Los 28 días corresponden a la duración del programa de entrenamiento, no a la duración de la suscripción.', 'El último cobro en tu cuenta corresponde a esta renovación mensual automática. Las renovaciones procesadas correctamente no son elegibles para reembolso.', 'Cancelar y reembolsar son procedimientos diferentes: cancelar evita las próximas renovaciones, pero no devuelve los montos ya cobrados.'],
-      en: ['Thank you for contacting us. We understand your concern and want to explain it clearly.', 'EDUCLY works with a monthly subscription that renews automatically every 30 days until you cancel it. The 28 days refer to the length of the training program, not to the duration of the subscription.', 'The last charge on your account corresponds to this automatic monthly renewal. Renewals that have been correctly processed are not eligible for a refund.', 'Cancelling and refunding are different procedures: cancelling stops future renewals, but it does not refund amounts already charged.'],
-      fr: ['Merci de nous avoir contactés. Nous comprenons ton inquiétude et voulons te l’expliquer clairement.', "EDUCLY fonctionne avec un abonnement mensuel qui se renouvelle automatiquement tous les 30 jours jusqu'à ce que tu l'annules. Les 28 jours correspondent à la durée du programme de formation, et non à la durée de l'abonnement.", 'Le dernier prélèvement sur ton compte correspond à ce renouvellement mensuel automatique. Les renouvellements correctement effectués ne sont pas éligibles à un remboursement.', "L'annulation et le remboursement sont deux démarches différentes : annuler empêche les prochains renouvellements, mais ne rembourse pas les montants déjà prélevés."],
-    }[lang];
-    return join(lang, ...body, cancelStatusSentence(s, lang, now, link), TERMS[lang]);
+    if (override) return join(vars, lang, extra, override, cancelStatusSentence(s, lang, now, link, vars.guaranteeDays));
+    return join(vars, lang, extra, ...RBR_BODY[lang], cancelStatusSentence(s, lang, now, link, vars.guaranteeDays), TERMS[lang]);
   }
   return null;
 }

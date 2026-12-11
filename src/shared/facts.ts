@@ -1,7 +1,8 @@
 import type { AccountFacts, PanelData, PanelPayment, PaymentKind, SubscriptionStatus } from './types';
+import { DEFAULT_VARS } from './variables';
 
 /** Garantia: 14 dias da 1ª compra. Com 1 dia de folga a favor do cliente (fuso do extrato). */
-export const GUARANTEE_DAYS = 15;
+export const GUARANTEE_DAYS = DEFAULT_VARS.guaranteeDays + 1;
 /** Cobranças da assinatura com menos dias que isso entre si não são renovação. */
 const MIN_RENEWAL_GAP_DAYS = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,7 +38,8 @@ export function subscriptionStatus(panel: PanelData): SubscriptionStatus {
   return 'unknown';
 }
 
-export function computeFacts(panel: PanelData | undefined, now: Date = new Date()): AccountFacts {
+export function computeFacts(panel: PanelData | undefined, now: Date = new Date(), guaranteeDays: number = DEFAULT_VARS.guaranteeDays): AccountFacts {
+  const guaranteeLimit = Math.max(1, guaranteeDays) + 1;
   const facts: AccountFacts = {
     state: panel?.state ?? 'absent',
     status: 'unknown',
@@ -86,7 +88,7 @@ export function computeFacts(panel: PanelData | undefined, now: Date = new Date(
   if (first) {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     facts.daysSinceFirstPurchase = Math.floor((today.getTime() - first.getTime()) / DAY_MS);
-    facts.withinGuarantee = facts.daysSinceFirstPurchase <= GUARANTEE_DAYS;
+    facts.withinGuarantee = facts.daysSinceFirstPurchase <= guaranteeLimit;
   }
 
   const liveOthers = panel.otherSubscriptions.filter((o) => o.charging || (!/cancel/i.test(o.status) && !o.scheduledCancel));
@@ -103,8 +105,8 @@ const STATUS_PT: Record<SubscriptionStatus, string> = {
 };
 
 /** Resumo da conta para a IA: só o que o painel mostra. */
-export function describePanel(panel: PanelData | undefined, now: Date = new Date()): string {
-  const f = computeFacts(panel, now);
+export function describePanel(panel: PanelData | undefined, now: Date = new Date(), guaranteeDays: number = DEFAULT_VARS.guaranteeDays): string {
+  const f = computeFacts(panel, now, guaranteeDays);
   if (!panel || f.state !== 'loaded') {
     return f.state === 'not_found'
       ? `CONTA: nenhuma compra com o e-mail do cliente.${panel?.unpaidCheckouts ? ' Ele abriu um checkout e NÃO pagou.' : ''}`
@@ -118,7 +120,7 @@ export function describePanel(panel: PanelData | undefined, now: Date = new Date
     'CONTA (lida da tela, fonte oficial):',
     `- Situação da assinatura: ${STATUS_PT[f.status]}`,
     `- Próxima cobrança: ${panel.nextCharge || 'não informada'}`,
-    `- 1ª compra: ${panel.firstPurchase || 'não informada'} (há ${f.daysSinceFirstPurchase ?? '?'} dias; garantia de 14 dias ${
+    `- 1ª compra: ${panel.firstPurchase || 'não informada'} (há ${f.daysSinceFirstPurchase ?? '?'} dias; garantia de ${guaranteeDays} dias ${
       f.withinGuarantee === null ? 'desconhecida' : f.withinGuarantee ? 'AINDA VALE' : 'já passou'
     })`,
     '- Pagamentos:',

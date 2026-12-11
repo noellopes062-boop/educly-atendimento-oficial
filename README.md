@@ -39,6 +39,18 @@ O instalador faz tudo sozinho:
 
 ---
 
+## Personalização e Manutenção (sem mexer em código)
+
+Na tela de **Opções** da extensão existem 4 abas:
+- **Geral:** provedor de IA, chave, modelo, modo de operação e notas extras.
+- **Variáveis e Links:** centraliza marca (`{BRAND}`), links oficiais (`{AUTH_URL}`, `{RESET_CACHE_URL}`, `{TERMS_LINKS}`), os **10 links de inscrição (`{START_LINK}`)**, prazos (`{PATH_DAYS}`, `{DAILY_MINUTES}`, `{GUARANTEE_DAYS}`, `{CANCEL_LINK_DAYS}`), valores das ofertas O1/O2/O3 (com cálculo automático do valor total), percentual da RS e saudações por idioma. Alterou uma variável → todas as respostas, links autorizados e regras de prazo atualizam juntas.
+- **Banco de Respostas:** editor visual por idioma e caso, com busca, inserção rápida de variáveis (`{START_LINK}`, `{AUTH_URL}`, `{OFFER_O1_TOTAL}`, `{EMAIL}`, etc.), **pré-visualização ao vivo** e **validação imediata das travas de segurança**.
+- **Ativar / Backup:** liga/desliga idiomas ou casos específicos e permite **Exportar / Importar JSON** (sem chaves de API) para replicar as respostas da equipe em outros computadores em 1 clique.
+
+No código-fonte, todas as variáveis padrão ficam centralizadas em `src/shared/variables.ts`.
+
+---
+
 ## Idiomas suportados (10 idiomas)
 
 - **Fluxo completo** (perguntas simples + conta, cobrança, cancelamento e fluxo de reembolso O1/O2/O3/RS/RFP/RBR): **Espanhol (`es`)**, **Inglês (`en`)** e **Francês (`fr`)**.

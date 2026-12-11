@@ -43,15 +43,15 @@ const TRANSLATED_ERROR = 'A tradução do Chrome está ligada na aba do PVendas:
 const pageTranslated = (): boolean => /\btranslated-(ltr|rtl)\b/.test(document.documentElement.className);
 
 /** Lê a tela e anota se o robô já mandou o link de cancelamento a este e-mail. */
-async function withCancelLinkState(snapshot: ConversationSnapshot): Promise<ConversationSnapshot> {
-  return { ...snapshot, cancelLinkSent: await cancelLinkSentRecently(snapshot.ticket.email) };
+async function withCancelLinkState(snapshot: ConversationSnapshot, ttlDays?: number): Promise<ConversationSnapshot> {
+  return { ...snapshot, cancelLinkSent: await cancelLinkSentRecently(snapshot.ticket.email, Date.now(), ttlDays) };
 }
 
 /**
  * Depois da resposta (renovação/prazo com a assinatura ativa): clica em "Enviar link de cancelamento" do MESMO
  * cliente. Se a aba já passou para outro ticket, não clica em nada e devolve o que a equipe precisa fazer.
  */
-async function cancelLinkAfterReply(email: string): Promise<string | null> {
+async function cancelLinkAfterReply(email: string, ttlDays?: number): Promise<string | null> {
   const sameCustomer = (): boolean => {
     const s = readScreen();
     return Boolean(s && s.ticket.email === email && s.panel.state === 'loaded' && s.panel.accountEmail === email);
@@ -60,7 +60,7 @@ async function cancelLinkAfterReply(email: string): Promise<string | null> {
   if (!sameCustomer()) return 'a aba passou depois da resposta: clicar em "Enviar link de cancelamento" deste cliente';
   const sent = await sendCancelLink({ stillSame: sameCustomer, email });
   if (!sent.ok) return `link de cancelamento: ${sent.error}`;
-  await recordCancelLink(email);
+  await recordCancelLink(email, Date.now(), ttlDays);
   return null;
 }
 
@@ -134,7 +134,9 @@ async function processRowLocked(row: RowInfo): Promise<Outcome> {
   row.element.click();
   const screen = await waitForTicket(row);
   if (!screen) return 'retry'; // não abriu inteiro a tempo
-  const snapshot = await withCancelLinkState(screen);
+  const currentSettings = await getSettings();
+  const ttlDays = currentSettings.customization.vars.cancelLinkDays;
+  const snapshot = await withCancelLinkState(screen, ttlDays);
 
   const key = identityOf(snapshot);
   if (!key) return 'retry';
@@ -151,7 +153,7 @@ async function processRowLocked(row: RowInfo): Promise<Outcome> {
     return 'done';
   }
 
-  const tri = triage(snapshot);
+  const tri = triage(snapshot, new Date(), currentSettings.customization);
   if (tri.outcome === 'skip') {
     await markRowHandled(row.key);
     return 'done';
@@ -164,7 +166,7 @@ async function processRowLocked(row: RowInfo): Promise<Outcome> {
     await markProcessed(key); // antes do clique: se algo falhar no meio, não manda de novo
     const sent = await sendCancelLink({ stillSame: sameScreen(key), email: snapshot.ticket.email });
     if (!sent.ok) return close('error', `Link de cancelamento: ${sent.error}`);
-    await recordCancelLink(snapshot.ticket.email);
+    await recordCancelLink(snapshot.ticket.email, Date.now(), ttlDays);
     await setLastError('');
     return close('sent', `CANCEL_LINK: ${tri.reason}: link de cancelamento enviado pelo botão do cartão`);
   }
@@ -189,7 +191,7 @@ async function processRowLocked(row: RowInfo): Promise<Outcome> {
   await sendReplySafely(reply.response, { stillSame: sameScreen(key), thinkMs: TYPE_TO_SEND_MS });
   await setLastError('');
   if (tri.cancelLink === 'send') {
-    const pending = await cancelLinkAfterReply(snapshot.ticket.email);
+    const pending = await cancelLinkAfterReply(snapshot.ticket.email, ttlDays);
     if (pending) {
       await bumpStats('left');
       await logActivity({ ...base, at: Date.now(), action: 'left', detail: `${reply.case_id} enviado; falta ${pending}` });
@@ -325,10 +327,10 @@ async function run(): Promise<void> {
     const screen = await waitForTicket(null);
     const key = identityOf(screen);
     if (!screen || !key || (await isProcessed(key))) return;
-    const snapshot = await withCancelLinkState(screen);
+    const snapshot = await withCancelLinkState(screen, settings.customization.vars.cancelLinkDays);
     await markProcessed(key);
 
-    const tri = triage(snapshot);
+    const tri = triage(snapshot, new Date(), settings.customization);
     if (tri.outcome === 'skip') return;
     const draft = (over: Partial<PendingDraft> & Pick<PendingDraft, 'reply'>): PendingDraft => ({
       key,

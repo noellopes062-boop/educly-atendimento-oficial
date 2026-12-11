@@ -1,10 +1,11 @@
-import { ACCOUNT_CASES, ALLOWED_LINKS, CASE_IDS, FREE_TEXT_CASES, isStartLink, OFFER_CASES, type CaseId } from './cases';
+import { ACCOUNT_CASES, CASE_IDS, FREE_TEXT_CASES, isStartLink, OFFER_CASES, type CaseId } from './cases';
 import { computeFacts } from './facts';
 import type { BotReply, Choice } from './schema';
 import { has } from './signals';
-import { clientTextOf, normalizeLang, pendingOf, triage } from './triage';
+import { clientTextOf, normalizeLang, pendingOf, triage, type Lang } from './triage';
 import type { ConversationSnapshot } from './types';
 import { normalizeText, URL_RE } from './utils';
+import { allowedLinksFor, DEFAULT_CUSTOMIZATION, DEFAULT_VARS, type BotCustomization, type BotVariables } from './variables';
 
 /**
  * Travas determinísticas: valem mais que a IA. Um motivo já basta para não enviar.
@@ -42,13 +43,15 @@ const CANCEL_CONFIRM_RE =
   /(ha sido|fue|est[aá]|figura como|se encuentra) (ya )?cancelad|(has been|was|is) (already )?cancel|a [ée]t[ée] annul|est (d[ée]j[aà] )?annul/i;
 
 const CARD_RE = /\b(?:\d[ -]*?){13,19}\b/;
+const UNRESOLVED_VAR_RE = /\{[A-Za-z0-9_]*\}/;
 const MONEY_RE = /(?:US\$|\$|€|£)\s?\d|\d[.,]\d{2}\s?(?:USD|EUR|CAD|MXN|COP|PEN|CLP|BRL|GBP|d[oó]lares|dollars|euros?)/i;
 const DATE_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}\b/i;
 
-export function unknownLinks(text: string): string[] {
+export function unknownLinks(text: string, vars: BotVariables = DEFAULT_VARS): string[] {
+  const allowed = allowedLinksFor(vars);
   return (text.match(URL_RE) ?? [])
     .map((url) => url.replace(/[.,;:!?]+$/, ''))
-    .filter((url) => !(ALLOWED_LINKS as readonly string[]).includes(url));
+    .filter((url) => !allowed.includes(url));
 }
 
 /* ---------- idioma (scripts únicos + palavras muito frequentes) ---------- */
@@ -126,6 +129,7 @@ export function overlap(response: string, previous: string): number {
 
 export interface PolicyOptions {
   allowAccountReplies: boolean;
+  customization?: BotCustomization;
 }
 
 export interface Decision {
@@ -148,14 +152,38 @@ export function evaluateChoice(choice: Choice, allowed: readonly CaseId[], s: Co
   return reasons;
 }
 
+/** Valida um texto já renderizado (usado no editor das Opções para aviso imediato antes de salvar). */
+export function validateCustomText(caseId: CaseId, lang: Lang, renderedText: string, customization?: BotCustomization): string[] {
+  const vars = (customization ?? DEFAULT_CUSTOMIZATION).vars;
+  const text = renderedText.trim();
+  const reasons: string[] = [];
+  if (!text) reasons.push('Resposta vazia');
+  if (text.length > 2500) reasons.push('Resposta longa demais (máximo 2.500 caracteres)');
+  const unresolved = text.match(UNRESOLVED_VAR_RE);
+  if (unresolved) reasons.push(`Variável não reconhecida ou incompleta: ${unresolved[0]}`);
+  if (FORBIDDEN_RE.test(text)) reasons.push('Contém frase proibida (promessa, transferência, marcador ou nome)');
+  if (!OFFER_CASES.includes(caseId) && OFFER_RE.test(text)) reasons.push('Contém termos de oferta fora do fluxo de reembolso (O1/O2/O3/RS)');
+  if (SIGN_OFF_RE.test(`${text}\n`)) reasons.push('Traz despedida (o PVendas já assina automaticamente)');
+  if (CARD_RE.test(text)) reasons.push('Contém sequência parecida com número de cartão');
+  const links = unknownLinks(text, vars);
+  if (links.length) reasons.push(`Link fora da lista autorizada: ${links.join(', ')} (adicione em Variáveis → Links extras se for oficial)`);
+  const hasStart = (text.match(URL_RE) ?? []).some((u) => isStartLink(u, vars));
+  if (hasStart && caseId !== 'PAY') reasons.push('Link de inscrição ({START_LINK}) só é permitido no caso PAY');
+  const detected = guessLanguage(text);
+  if (detected && detected !== lang) reasons.push(`O texto parece estar em "${detected}", diferente do idioma selecionado "${lang}"`);
+  return reasons;
+}
+
 /** Última barreira antes de mostrar/enviar o texto. */
 export function evaluate(reply: BotReply, s: ConversationSnapshot, opts: PolicyOptions, now: Date = new Date()): Decision {
+  const custom = opts.customization ?? DEFAULT_CUSTOMIZATION;
+  const vars = custom.vars;
   const reasons: string[] = [];
   const text = reply.response.trim();
   const caseId = reply.case_id as CaseId;
 
   // A triagem é refeita aqui: o que ela barrou não pode passar por outro caminho.
-  const tri = triage(s, now);
+  const tri = triage(s, now, custom);
   if (tri.outcome !== 'ai' && tri.outcome !== 'template') reasons.push(`Triagem: ${tri.reason}`);
   else if (!tri.allowed.includes(caseId)) reasons.push(`Caso ${reply.case_id} fora dos permitidos`);
 
@@ -165,14 +193,15 @@ export function evaluate(reply: BotReply, s: ConversationSnapshot, opts: PolicyO
 
   if (!text) reasons.push('Resposta vazia');
   if (text.length > 2500) reasons.push('Resposta longa demais');
+  if (UNRESOLVED_VAR_RE.test(text)) reasons.push('A resposta contém variável não substituída');
   if (FORBIDDEN_RE.test(text)) reasons.push('A resposta contém frase proibida (promessa, transferência, marcador ou nome)');
   if (!OFFER_CASES.includes(caseId) && OFFER_RE.test(text)) reasons.push('A resposta contém oferta fora do fluxo de reembolso');
   if (SIGN_OFF_RE.test(`${text}\n`)) reasons.push('A resposta traz despedida (o PVendas já assina)');
   if (CARD_RE.test(text)) reasons.push('A resposta contém sequência parecida com cartão');
 
-  const links = unknownLinks(text);
+  const links = unknownLinks(text, vars);
   if (links.length) reasons.push(`Link fora da lista: ${links.join(', ')}`);
-  const hasStart = (text.match(URL_RE) ?? []).some((u) => isStartLink(u));
+  const hasStart = (text.match(URL_RE) ?? []).some((u) => isStartLink(u, vars));
   if (hasStart) {
     if (caseId !== 'PAY') reasons.push('Link de inscrição fora do caso PAY');
     if (tri.vulnerable || has('vulnerable', clientTextOf(s))) reasons.push('Link de inscrição para cliente em situação vulnerável');
@@ -188,7 +217,7 @@ export function evaluate(reply: BotReply, s: ConversationSnapshot, opts: PolicyO
     if (text.length > 1100) reasons.push('Texto da IA longo demais');
   }
 
-  const status = computeFacts(s.panel, now).status;
+  const status = computeFacts(s.panel, now, vars.guaranteeDays).status;
   if (CANCEL_CONFIRM_RE.test(text) && status !== 'cancelled' && status !== 'scheduled') {
     reasons.push('A resposta diz que está cancelada e a conta não mostra isso');
   }

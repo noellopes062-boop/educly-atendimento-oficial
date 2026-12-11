@@ -305,7 +305,7 @@ function describeConversation(s: ConversationSnapshot): string {
     .join('\n\n');
 }
 
-function describeCase(s: ConversationSnapshot, now: Date): string {
+function describeCase(s: ConversationSnapshot, now: Date, guaranteeDays?: number): string {
   const subject = s.ticket.subject
     ? isOwnSubject(s.ticket.subject)
       ? `"${s.ticket.subject}" (escrito pelo cliente: faz parte do pedido)`
@@ -317,7 +317,7 @@ IDIOMA DO TICKET: ${s.ticket.language}
 ASSUNTO: ${subject}
 OUTROS TICKETS DO CLIENTE: ${s.otherTickets.length ? s.otherTickets.map((t) => `${t.status} "${t.subject}"`).join('; ') : 'nenhum'}
 
-${describePanel(s.panel, now)}
+${describePanel(s.panel, now, guaranteeDays)}
 
 CONVERSA (da mais antiga para a mais recente):
 
@@ -327,8 +327,8 @@ O QUE FALTA RESPONDER:
 ${maskCardNumbers(pendingOf(s)).slice(0, 4000) || '(vazio)'}`;
 }
 
-export function buildChoicePrompt(s: ConversationSnapshot, tri: TriageResult, now: Date = new Date()): string {
-  return `${describeCase(s, now)}
+export function buildChoicePrompt(s: ConversationSnapshot, tri: TriageResult, now: Date = new Date(), guaranteeDays?: number): string {
+  return `${describeCase(s, now, guaranteeDays)}
 
 CASOS PERMITIDOS para esta mensagem (além de OPERADOR e IGNORAR):
 ${guide(tri.allowed)}
@@ -336,8 +336,8 @@ ${tri.vulnerable ? '\nATENÇÃO: o cliente parece estar em situação vulneráve
 Se usar INFO, redija em ${LANGUAGE_NAMES[s.ticket.language as Lang] ?? s.ticket.language}.`;
 }
 
-export function buildReviewPrompt(s: ConversationSnapshot, caseId: string, response: string, now: Date = new Date()): string {
-  return `${describeCase(s, now)}
+export function buildReviewPrompt(s: ConversationSnapshot, caseId: string, response: string, now: Date = new Date(), guaranteeDays?: number): string {
+  return `${describeCase(s, now, guaranteeDays)}
 
 RESPOSTA QUE SAIRIA SOZINHA (caso ${caseId}; o sistema acrescenta a assinatura do atendente):
 """
@@ -390,9 +390,9 @@ function askHelpInstead(choice: Choice, problems: string[], allowed: readonly Ca
 }
 
 export async function answer(opts: AnswerOptions): Promise<AnswerResult> {
-  const { snapshot: s, config } = opts;
+  const { snapshot: s, config, customization } = opts;
   const now = opts.now ?? new Date();
-  const tri = triage(s, now);
+  const tri = triage(s, now, customization);
   if (tri.outcome !== 'ai' && tri.outcome !== 'template') return blockedReply(s, tri.outcome.toUpperCase(), tri.reason, [tri.reason]);
   const lang = normalizeLang(s.ticket.language) as Lang;
 
@@ -411,7 +411,7 @@ export async function answer(opts: AnswerOptions): Promise<AnswerResult> {
       {
         systemStatic: CHOICE_SYSTEM,
         systemDynamic: opts.knowledgeBase.trim() ? `=== NOTAS DO OPERADOR ===\n${opts.knowledgeBase.trim()}` : undefined,
-        user: buildChoicePrompt(s, tri, now),
+        user: buildChoicePrompt(s, tri, now, customization?.vars.guaranteeDays),
         schema: CHOICE_JSON_SCHEMA as unknown as JsonSchema,
         maxTokens: 8000,
         timeoutMs: 60_000,
@@ -435,7 +435,7 @@ export async function answer(opts: AnswerOptions): Promise<AnswerResult> {
     }
   }
 
-  if (response === null) response = renderCase(caseId, lang, s, now, tri.cancelLink);
+  if (response === null) response = renderCase(caseId, lang, s, now, tri.cancelLink, customization);
   if (!response) return blockedReply(s, caseId, summary, [`Não deu para montar o texto do caso ${caseId} com os dados da tela`]);
 
   const reply: BotReply = { language: lang, case_id: caseId, source, summary, reason, response };
@@ -448,7 +448,7 @@ export async function answer(opts: AnswerOptions): Promise<AnswerResult> {
     opts.reviewModel?.trim() ? { ...config, model: opts.reviewModel.trim() } : config,
     {
       systemStatic: REVIEW_SYSTEM,
-      user: buildReviewPrompt(s, caseId, response, now),
+      user: buildReviewPrompt(s, caseId, response, now, customization?.vars.guaranteeDays),
       schema: REVIEW_JSON_SCHEMA as unknown as JsonSchema,
       maxTokens: 8000,
       timeoutMs: 60_000,
