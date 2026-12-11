@@ -66,8 +66,8 @@ describe('variáveis centralizadas e personalização', () => {
       },
     });
 
-    expect(computeOfferTotals(custom.vars, 'es')).toEqual({ premium: 35, o1: 440, o2: 445, o3: 405 });
-    expect(computeOfferTotals(custom.vars, 'en')).toEqual({ premium: 45, o1: 450, o2: 445, o3: 405 });
+    expect(computeOfferTotals(custom.vars, 'es')).toEqual({ premium: 35, o1: 440, o2: 445, o3: 405, o4: 480 });
+    expect(computeOfferTotals(custom.vars, 'en')).toEqual({ premium: 45, o1: 450, o2: 445, o3: 405, o4: 490 });
 
     const payEs = renderCase('PAY', 'es', snap('Quiero pagar'), NOW, undefined, custom)!;
     expect(payEs).toContain('¡Hola, equipo!');

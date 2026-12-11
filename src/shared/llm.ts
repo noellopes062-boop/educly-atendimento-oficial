@@ -213,6 +213,7 @@ const LANGUAGE_NAMES: Record<Lang, string> = {
   es: 'espanhol',
   en: 'inglês',
   fr: 'francês',
+  pt: 'português',
   hi: 'hindi',
   it: 'italiano',
   ja: 'japonês',
@@ -239,8 +240,13 @@ COMO DECIDIR
 
 RESPOSTAS PRONTAS (o que cada uma diz)
 - CPA: pergunta em que podemos ajudar.
+- PDE: diz que não achamos a compra e pede os 5 dados + país (outros e-mails, nome completo, país, últimos 4 dígitos opcionais e comprovante) em uma só resposta.
 - PC: diz que não achamos compra com este e-mail e pede comprovante e dados do pagamento.
 - NOPURCHASE: diz que não há compra, cobrança nem assinatura com este e-mail, que o aviso foi automático, e pede o e-mail usado se houver cobrança.
+- NO_INTEREST: confirma que não há compra, cobrança nem assinatura ativa neste e-mail (carrinho abandonado / sem interesse) e encerra sem pressionar.
+- RESET_CACHE: orienta limpar cache em educly.app/reset-cache e entrar novamente em educly.app/auth para erro técnico de acesso.
+- SCREENSHOT: pede captura de tela do problema na plataforma/aula.
+- INACTIVE_ACCOUNT: explica que a assinatura consta como cancelada/inativa e não há novas cobranças.
 - REM: explica que o e-mail foi um lembrete automático de uma inscrição não concluída, que não há compra e que não precisa fazer nada; diz o que é a EDUCLY.
 - N10: diz que não é grátis, é assinatura mensal paga.
 - PAY: explica como pagar, com o link da página de pagamento, e avisa que é assinatura mensal.

@@ -32,15 +32,16 @@ const FORBIDDEN_RE = new RegExp(
   'i',
 );
 
-/** Ofertas: só os textos aprovados do fluxo de reembolso (O1/O2/O3/RS) podem falar disso. */
-const OFFER_RE = /gratis por|free for \d|gratuit pendant|meses gr[aá]tis|months free|mois gratuit|60 ?%|descuento de|discount of|us\$ ?0\b/i;
+/** Ofertas: só os textos aprovados do fluxo de reembolso (O1/O2/O3/O4/O_PREMIUM/RS) podem falar disso. */
+const OFFER_RE =
+  /gratis por|free for \d|gratuit pendant|meses gr[aá]tis|months free|mois gratuit|mesi gratuiti|monate kostenlos|miesi[eę]cy bezp[lł]atn|か月無料|개월 무료|เดือนฟรี|महीने मु[फ़फ]्त|60 ?%|descuento de|discount of|us\$ ?0\b|ai pack (como (um |un )?benef[ií]cio|as a benefit)/i;
 
 /** Despedida: o PVendas já assina com o atendente logado. */
 const SIGN_OFF_RE =
-  /\n\s*(cordialmente|best regards|kind regards|regards|cordialement|atentamente|saludos|sincerely|cordiali saluti|distinti saluti|mit freundlichen gr[uü](?:ß|ss)en|viele gr[uü](?:ß|ss)e|pozdrawiam|z powa[zż]aniem)\s*,?\s*(\n|$)/i;
+  /\n\s*(cordialmente|atenciosamente|abra[cç]os|best regards|kind regards|regards|cordialement|atentamente|saludos|sincerely|cordiali saluti|distinti saluti|mit freundlichen gr[uü](?:ß|ss)en|viele gr[uü](?:ß|ss)e|pozdrawiam|z powa[zż]aniem)\s*,?\s*(\n|$)/i;
 
 const CANCEL_CONFIRM_RE =
-  /(ha sido|fue|est[aá]|figura como|se encuentra) (ya )?cancelad|(has been|was|is) (already )?cancel|a [ée]t[ée] annul|est (d[ée]j[aà] )?annul/i;
+  /(ha sido|fue|est[aá]|figura como|se encuentra) (ya )?cancelad|(foi|est[aá]|consta como) (j[aá] )?cancelad|(has been|was|is) (already )?cancel|a [ée]t[ée] annul|est (d[ée]j[aà] )?annul|risulta gi[aà] annullat|ist bereits gek[uü]ndigt|zosta[lł]a ju[zż] anulowana|キャンセル済み|すでに解約|이미 취소되었|ยกเลิกแล้ว|रद्द हो चुकी/i;
 
 const CARD_RE = /\b(?:\d[ -]*?){13,19}\b/;
 const UNRESOLVED_VAR_RE = /\{[A-Za-z0-9_]*\}/;
@@ -61,7 +62,7 @@ const STOPWORDS: Record<string, RegExp> = {
   en: /\b(the|and|you|your|for|with|this|that|is|are|not|to|of)\b/g,
   fr: /\b(le|la|les|des|vous|votre|est|pour|avec|une|pas|ton|nous|et)\b/g,
   // só palavras que não existem em espanhol: português nunca passa por espanhol
-  pt: /\b(o|os|as|em|com|voce|nao|um|uma|do|da|dos|das|meu|minha|obrigad[oa])\b/g,
+  pt: /\b(o|os|as|em|com|voce|voces|nao|sao|um|uma|do|da|dos|das|pelo|pela|pelos|pelas|meu|minha|nosso|nossa|tambem|assinatura|cobranca|cobrancas|pagamento|pagamentos|acesso|obrigad[oa]|ola|pode|estao|fazer|ainda|precisar)\b/g,
   // distintivas do italiano, alemão e polonês (sem sobreposição pesada com es/en/fr)
   it: /\b(il|lo|gli|della|dei|delle|degli|nel|nella|nelle|sul|sulla|su|dal|dalla|che|non|per|senza|gia|come|hai|sono|sei|siamo|puoi|puo|grazie|ciao|buongiorno|vorrei|voglio|questo|questa|anche|tutto|tutti|tuo|tua|nostro|nostra|abbiamo|stato|essere|sempre|ogni|dove|quando|perche|stesso|stessa|pagina|acquisto|abbonamento|pagamento|corso|accedi|trova|direttamente)\b/g,
   de: /\b(der|die|das|den|dem|des|ein|eine|einem|einen|einer|und|oder|nicht|ist|sind|fur|mit|auf|aus|bei|nach|von|zu|zum|zur|ich|sie|du|wir|ihr|ihre|dein|deine|mein|meine|haben|kann|kannst|konnen|mochte|bitte|danke|hallo|guten|wie|was|wann|wo|auch|noch|nur|aber|wenn|uber|wird|werden|sich|kurs|abo|zahlung)\b/g,
@@ -169,6 +170,9 @@ export function validateCustomText(caseId: CaseId, lang: Lang, renderedText: str
   if (links.length) reasons.push(`Link fora da lista autorizada: ${links.join(', ')} (adicione em Variáveis → Links extras se for oficial)`);
   const hasStart = (text.match(URL_RE) ?? []).some((u) => isStartLink(u, vars));
   if (hasStart && caseId !== 'PAY') reasons.push('Link de inscrição ({START_LINK}) só é permitido no caso PAY');
+  if (caseId === 'PAY' && !vars.startLinks[lang]?.trim()) {
+    reasons.push('Este idioma não possui link de inscrição ({START_LINK}) configurado nas Variáveis');
+  }
   const detected = guessLanguage(text);
   if (detected && detected !== lang) reasons.push(`O texto parece estar em "${detected}", diferente do idioma selecionado "${lang}"`);
   return reasons;

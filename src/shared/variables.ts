@@ -12,6 +12,7 @@ export const LANG_LABELS: Record<Lang, string> = {
   es: 'Espanhol (es)',
   en: 'Inglês (en)',
   fr: 'Francês (fr)',
+  pt: 'Português (pt)',
   hi: 'Hindi (hi)',
   it: 'Italiano (it)',
   ja: 'Japonês (ja)',
@@ -97,6 +98,7 @@ export const DEFAULT_VARS: BotVariables = {
     es: 'https://start.educly.app/esp-sm-controle-27-11',
     en: 'https://start.educly.app/ing-sm-controle-27-11',
     fr: 'https://start.educly.app/fra-sm-controle-27-11',
+    pt: '',
     hi: 'https://start.educly.app/hin-sm-controle-27-11',
     it: 'https://start.educly.app/ita-sm-controle-27-11',
     ja: 'https://start.educly.app/jap-sm-controle-27-11',
@@ -110,6 +112,7 @@ export const DEFAULT_VARS: BotVariables = {
     es: '¡Hola! 😊',
     en: 'Hi! 😊',
     fr: 'Bonjour ! 😊',
+    pt: 'Olá! 😊',
     hi: 'नमस्ते! 😊',
     it: 'Ciao! 😊',
     ja: 'こんにちは！😊',
@@ -173,6 +176,7 @@ export const TEMPLATE_PLACEHOLDERS: readonly PlaceholderInfo[] = [
   { token: '{OFFER_O1_TOTAL}', label: 'Total automático O1 (US$)', example: '420' },
   { token: '{OFFER_O2_TOTAL}', label: 'Total automático O2 (US$)', example: '410' },
   { token: '{OFFER_O3_TOTAL}', label: 'Total automático O3 (US$)', example: '381' },
+  { token: '{OFFER_O4_TOTAL}', label: 'Total automático O4 (US$)', example: '449' },
   { token: '{RS_PERCENT}', label: 'Percentual oferta RS (%)', example: '60' },
   { token: '{RS_BANK_MIN}', label: 'Prazo banco mínimo RS (dias)', example: '10' },
   { token: '{RS_BANK_MAX}', label: 'Prazo banco máximo RS (dias)', example: '15' },
@@ -184,6 +188,13 @@ const ALL_LANGS = Object.keys(DEFAULT_VARS.startLinks) as Lang[];
 const cleanUrl = (value: unknown, fallback: string): string => {
   if (typeof value !== 'string') return fallback;
   const trimmed = value.trim().replace(/\/+$/, '');
+  return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : fallback;
+};
+
+const cleanOptionalUrl = (value: unknown, fallback: string): string => {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  if (!trimmed) return fallback === '' ? '' : fallback;
   return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : fallback;
 };
 
@@ -205,7 +216,7 @@ export function normalizeVars(raw?: Partial<BotVariables> | null): BotVariables 
   const startLinks = { ...DEFAULT_VARS.startLinks };
   if (input.startLinks && typeof input.startLinks === 'object') {
     for (const lang of ALL_LANGS) {
-      startLinks[lang] = cleanUrl(input.startLinks[lang], DEFAULT_VARS.startLinks[lang]);
+      startLinks[lang] = cleanOptionalUrl(input.startLinks[lang], DEFAULT_VARS.startLinks[lang]);
     }
   }
   const greetings = { ...DEFAULT_VARS.greetings };
@@ -283,8 +294,8 @@ export function normalizeCustomization(raw?: Partial<BotCustomization> | null): 
   return { vars, templates, disabledCases, disabledLangs };
 }
 
-/** Calcula os totais das ofertas O1/O2/O3 a partir das variáveis. */
-export function computeOfferTotals(vars: BotVariables, lang: Lang): { premium: number; o1: number; o2: number; o3: number } {
+/** Calcula os totais das ofertas O1/O2/O3/O4 a partir das variáveis. */
+export function computeOfferTotals(vars: BotVariables, lang: Lang): { premium: number; o1: number; o2: number; o3: number; o4: number } {
   const premium = lang === 'es' ? vars.offerPremiumPriceEs : vars.offerPremiumPriceOther;
   const base = vars.offerAccessPrice + vars.offerCertPrice + vars.offerEbookPrice;
   return {
@@ -292,6 +303,7 @@ export function computeOfferTotals(vars: BotVariables, lang: Lang): { premium: n
     o1: base + premium,
     o2: base + vars.offerAiPackPrice,
     o3: base,
+    o4: base + premium + vars.offerAiPackPrice,
   };
 }
 
@@ -323,6 +335,7 @@ export function templateVarMap(vars: BotVariables, lang: Lang, extra?: Record<st
     OFFER_O1_TOTAL: String(totals.o1),
     OFFER_O2_TOTAL: String(totals.o2),
     OFFER_O3_TOTAL: String(totals.o3),
+    OFFER_O4_TOTAL: String(totals.o4),
     RS_PERCENT: String(vars.rsPercent),
     RS_BANK_MIN: String(vars.rsBankDaysMin),
     RS_BANK_MAX: String(vars.rsBankDaysMax),
@@ -340,20 +353,22 @@ export function interpolateTemplate(text: string, vars: BotVariables, lang: Lang
 /** Lista todos os links autorizados para este conjunto de variáveis. */
 export function allowedLinksFor(vars: BotVariables = DEFAULT_VARS): string[] {
   return Array.from(
-    new Set([
-      vars.authUrl,
-      vars.resetCacheUrl,
-      vars.termsSubscriptionUrl,
-      vars.termsUrl,
-      ...Object.values(vars.startLinks),
-      ...vars.extraAllowedLinks,
-    ]),
+    new Set(
+      [
+        vars.authUrl,
+        vars.resetCacheUrl,
+        vars.termsSubscriptionUrl,
+        vars.termsUrl,
+        ...Object.values(vars.startLinks),
+        ...vars.extraAllowedLinks,
+      ].filter((u) => Boolean(u && u.trim())),
+    ),
   );
 }
 
 /** Indica se uma URL é um dos links de inscrição (START_LINK) ativos. */
 export function isStartLinkFor(url: string, vars: BotVariables = DEFAULT_VARS): boolean {
-  return Object.values(vars.startLinks).some((link) => link.includes(url) || url.includes(link));
+  return Object.values(vars.startLinks).some((link) => Boolean(link && link.trim()) && (link.includes(url) || url.includes(link)));
 }
 
 /** Exporta apenas variáveis, respostas e chaves de ativação (nunca inclui chaves de API). */

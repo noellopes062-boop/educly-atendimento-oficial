@@ -1,4 +1,4 @@
-# EDUCLY • Atendimento Oficial 5.1.3 (Chrome MV3)
+# EDUCLY • Atendimento Oficial 5.1.4 (Chrome MV3)
 
 Extensão do Chrome para atendimento oficial da EDUCLY no PVendas. Lê o ticket completo (conversa inteira, assunto, outros tickets e cartão de compra), responde **no idioma em que o cliente escreveu** com os **textos aprovados** e deixa com a equipe tudo que tiver risco, explicando **por quê e o que fazer**.
 

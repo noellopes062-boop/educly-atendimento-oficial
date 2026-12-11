@@ -11,10 +11,12 @@ import { agent, client, loaded, loadScreen, NOW, pay, snap } from './helpers';
 
 /** O que a v5 acrescentou: textos novos, idioma do cliente, link de cancelamento pelo botão. */
 
+type CoreLang = 'es' | 'en' | 'fr';
+
 const OPTS = { allowAccountReplies: true };
 
 describe('textos novos saem limpos nos três idiomas', () => {
-  const cases: Array<[CaseId, Record<FullLang, ConversationSnapshot>]> = [
+  const cases: Array<[CaseId, Record<CoreLang, ConversationSnapshot>]> = [
     [
       'HELP',
       {
@@ -168,7 +170,7 @@ describe('"Enviar link de cancelamento"', () => {
 describe('v5.1: fluxo de reembolso, encerramento e dúvidas — textos limpos nos três idiomas', () => {
   const recent = (...extra: ReturnType<typeof pay>[]) => loaded({ firstPurchase: '18/11/2026', payments: [pay('18/11/2026', 'Educly.app Suscripcion', '7.90'), ...extra] });
   const one = loaded({ firstPurchase: '01/11/2026', payments: [pay('01/11/2026', 'Educly.app Suscripcion', '7.90')] });
-  const msg: Record<string, Record<FullLang, string>> = {
+  const msg: Record<string, Record<CoreLang, string>> = {
     refund: { es: 'Quiero el reembolso de mi dinero por favor', en: 'I want a refund of my money please', fr: 'Je veux le remboursement de mon argent' },
     thanks: { es: 'Muchas gracias', en: 'Thank you very much', fr: 'Merci beaucoup' },
     how: { es: '¿Cómo funciona el curso?', en: 'How does the course work?', fr: 'Comment fonctionne le cours ?' },
@@ -176,9 +178,9 @@ describe('v5.1: fluxo de reembolso, encerramento e dúvidas — textos limpos no
     phone: { es: '¿Tienen un número de WhatsApp?', en: 'Do you have a WhatsApp number?', fr: 'Avez-vous un numéro WhatsApp ?' },
     invoice: { es: 'Necesito la factura de mi compra', en: 'I need the invoice for my purchase', fr: "J'ai besoin de la facture de mon achat" },
   };
-  const at = (lang: FullLang, subject = 'Consulta') => ({ subject, language: lang });
+  const at = (lang: CoreLang, subject = 'Consulta') => ({ subject, language: lang });
   const offer = agent('We understand your request ... 🎓 3 months of full access — US$ 87 ... You pay: US$ 0');
-  const cases: Array<[CaseId, (lang: FullLang) => ConversationSnapshot]> = [
+  const cases: Array<[CaseId, (lang: CoreLang) => ConversationSnapshot]> = [
     ['O1', (l) => snap(msg.refund[l], { panel: recent(), t: at(l) })],
     ['O2', (l) => snap(msg.refund[l], { panel: recent(pay('18/11/2026', 'Educly Premium', '29.00')), t: at(l) })],
     ['O3', (l) => snap(msg.refund[l], { panel: recent(pay('18/11/2026', 'Educly.Combo.AddOn', '8.90')), t: at(l) })],

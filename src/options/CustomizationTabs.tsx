@@ -22,8 +22,10 @@ interface TabProps {
 
 const CASE_SHORT_LABEL: Record<CaseId, string> = {
   CPA: 'Saudação / vazio',
-  PC: 'Pagou e não localizamos',
+  PDE: 'Pedir 5 dados + país (/PDE)',
+  PC: 'Pagou e não localizamos (/pc)',
   NOPURCHASE: 'Sem compra neste e-mail',
+  NO_INTEREST: 'Sem interesse / carrinho abandonado',
   REM: 'Lembrete automático',
   N10: 'Achava que era grátis',
   PAY: 'Como pagar / inscrever-se',
@@ -39,15 +41,20 @@ const CASE_SHORT_LABEL: Record<CaseId, string> = {
   COUNTRY: 'Funciona no meu país',
   INFO: 'Dúvida livre (LLM)',
   ACCESS: 'Como acessar / entrar',
+  RESET_CACHE: 'Limpar cache (/resetcache)',
+  SCREENSHOT: 'Pedir print do erro (/pt)',
+  INACTIVE_ACCOUNT: 'Conta cancelada / inativa',
   EXP: 'Explicação de cobranças',
   RENEW: 'Renovação / próxima cobrança',
   C3: 'Assinatura já cancelada',
   RFP: 'Reembolso fora do prazo',
   RBR: 'Reembolso de renovação',
-  O1: 'Oferta retenção O1 (+Premium)',
-  O2: 'Oferta retenção O2 (+AI Pack)',
-  O3: 'Oferta retenção O3 (Combo)',
-  RS: 'Oferta reembolso parcial (RS)',
+  O1: 'Oferta grátis O1 (+Premium /OS+Premium)',
+  O2: 'Oferta grátis O2 (+AI Pack /OS+AIPack)',
+  O3: 'Oferta grátis O3 (Combo /Oferta1)',
+  O4: 'Oferta grátis O4 (Completa /OS+Premium+AIPack)',
+  O_PREMIUM: 'Manter Premium + AI Pack (/ofertapremium)',
+  RS: 'Oferta de 60% (equivale ao /OS do PVendas)',
   ENC: 'Encerramento / agradecimento',
   HOW: 'Como funciona',
   METHODS: 'Formas de pagamento',
@@ -140,7 +147,7 @@ export function VariablesTab({ customization, onChange, onFeedback }: TabProps) 
 
       <div className="card">
         <h2>Links de Inscrição por Idioma ({'{START_LINK}'})</h2>
-        <div className="hint">Usados exclusivamente no caso PAY (quando o cliente pede para pagar ou começar).</div>
+        <div className="hint">Usados exclusivamente no caso PAY (quando o cliente pede para pagar ou começar). Português não tem link por padrão (deixe vazio para manter PAY desativado em PT).</div>
         <div className="grid2">
           {LANGS.map((lang) => (
             <div key={lang}>
@@ -148,6 +155,7 @@ export function VariablesTab({ customization, onChange, onFeedback }: TabProps) 
               <input
                 id={`var-start-${lang}`}
                 value={vars.startLinks[lang]}
+                placeholder={lang === 'pt' ? 'Sem link de inscrição (PAY desativado em PT)' : 'https://start.educly.app/...'}
                 onChange={(e) => setStartLink(lang, e.target.value)}
               />
             </div>
@@ -183,10 +191,10 @@ export function VariablesTab({ customization, onChange, onFeedback }: TabProps) 
       </div>
 
       <div className="card">
-        <h2>Ofertas de Retenção (O1 / O2 / O3) e Reembolso Parcial (RS)</h2>
+        <h2>Ofertas de Retenção (O1 / O2 / O3 / O4 / O_PREMIUM) e Oferta 60% (RS → /OS)</h2>
         <div className="hint">
-          Totais calculados automaticamente → <strong>O1 (ES): US$ {totalsEs.o1}</strong> · <strong>O1 (EN/FR): US$ {totalsEn.o1}</strong> ·{' '}
-          <strong>O2: US$ {totalsEs.o2}</strong> · <strong>O3: US$ {totalsEs.o3}</strong>
+          Totais calculados automaticamente → <strong>O1 (ES): US$ {totalsEs.o1}</strong> · <strong>O1 (demais): US$ {totalsEn.o1}</strong> ·{' '}
+          <strong>O2: US$ {totalsEs.o2}</strong> · <strong>O3: US$ {totalsEs.o3}</strong> · <strong>O4: US$ {totalsEn.o4}</strong>
         </div>
         <div className="grid3">
           <div>

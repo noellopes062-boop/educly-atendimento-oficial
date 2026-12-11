@@ -7,17 +7,19 @@ import { FULL_LANGS, LANGS, normalizeLang, SIMPLE_CASES, triage, type Lang } fro
 import { agent, client, loaded, NOW, snap } from './helpers';
 
 const OPTS = { allowAccountReplies: true };
-const EXTRA_LANGS = LANGS.filter((l): l is Exclude<Lang, (typeof FULL_LANGS)[number]> => !(FULL_LANGS as readonly string[]).includes(l));
+const SEVEN_LANGS = ['hi', 'it', 'ja', 'pl', 'th', 'ko', 'de'] as const;
+type SevenLang = (typeof SEVEN_LANGS)[number];
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('links de inscrição oficiais nos 10 idiomas', () => {
+describe('links de inscrição oficiais nos 11 idiomas (PT sem link)', () => {
   const EXPECTED: Record<Lang, string> = {
     es: 'https://start.educly.app/esp-sm-controle-27-11',
     en: 'https://start.educly.app/ing-sm-controle-27-11',
     fr: 'https://start.educly.app/fra-sm-controle-27-11',
+    pt: '',
     hi: 'https://start.educly.app/hin-sm-controle-27-11',
     it: 'https://start.educly.app/ita-sm-controle-27-11',
     ja: 'https://start.educly.app/jap-sm-controle-27-11',
@@ -27,11 +29,15 @@ describe('links de inscrição oficiais nos 10 idiomas', () => {
     de: 'https://start.educly.app/ale-sm-controle-09-12',
   };
 
-  it.each(LANGS)('%s usa o link exato no caso PAY e não aparece nos demais casos', (lang) => {
+  it.each(LANGS)('%s usa o link exato no caso PAY (ou bloqueia sem link em PT) e não aparece nos demais casos', (lang) => {
     expect(START_LINK[lang]).toBe(EXPECTED[lang]);
     const s = snap('x', { panel: loaded(), t: { language: lang } });
-    const payText = renderCase('PAY', lang, s, NOW)!;
-    expect(payText).toContain(EXPECTED[lang]);
+    if (lang === 'pt') {
+      expect(renderCase('PAY', lang, s, NOW)).toBeNull();
+    } else {
+      const payText = renderCase('PAY', lang, s, NOW)!;
+      expect(payText).toContain(EXPECTED[lang]);
+    }
     for (const id of SIMPLE_CASES) {
       if (id === 'PAY') continue;
       const text = renderCase(id, lang, s, NOW)!;
@@ -71,9 +77,9 @@ describe('normalização de códigos de idioma do PVendas/IA', () => {
   });
 });
 
-describe('perguntas simples nos 7 idiomas novos', () => {
+describe('fluxo completo nos 7 idiomas adicionados (Onda 2: simples + conta/retenção)', () => {
   const SAMPLES: Record<
-    (typeof EXTRA_LANGS)[number],
+    SevenLang,
     { greeting: string; thanks: string; pay: string; vuln: string; faq: string; refund: string; cancel: string; legal: string }
   > = {
     hi: {
@@ -148,7 +154,7 @@ describe('perguntas simples nos 7 idiomas novos', () => {
     },
   };
 
-  for (const lang of EXTRA_LANGS) {
+  for (const lang of SEVEN_LANGS) {
     const m = SAMPLES[lang];
 
     it(`${lang}: saudação → CPA; agradecimento → ENC (e não repete depois do encerramento)`, () => {
@@ -159,11 +165,11 @@ describe('perguntas simples nos 7 idiomas novos', () => {
       expect(triage(snap([client(m.faq), agent(encText), client(m.thanks)], { t: { language: lang, subject: 'Info' } }), NOW).outcome).toBe('ignore');
     });
 
-    it(`${lang}: pergunta simples (lead e aluno) permite só casos simples e passa nas travas`, () => {
+    it(`${lang}: pergunta simples (lead e aluno) funciona e passa nas travas`, () => {
       const leadSnap = snap(m.faq, { t: { language: lang, subject: 'Info' } });
       const leadTri = triage(leadSnap, NOW);
       expect(leadTri.outcome).toBe('ai');
-      expect(leadTri.allowed.every((id) => SIMPLE_CASES.includes(id) || id === 'INFO')).toBe(true);
+      expect(leadTri.allowed).toContain('APP');
       const appText = renderCase('APP', lang, leadSnap, NOW)!;
       expect(guessLanguage(appText)).toBe(lang);
       expect(evaluate({ language: lang, case_id: 'APP', source: 'template', summary: '', reason: '', response: appText }, leadSnap, OPTS, NOW)).toEqual({
@@ -175,8 +181,8 @@ describe('perguntas simples nos 7 idiomas novos', () => {
       const buyerTri = triage(buyerSnap, NOW);
       expect(buyerTri.outcome).toBe('ai');
       expect(buyerTri.allowed).toContain('ACCESS');
-      expect(buyerTri.allowed).not.toContain('EXP');
-      expect(buyerTri.allowed).not.toContain('RENEW');
+      expect(buyerTri.allowed).toContain('EXP');
+      expect(buyerTri.allowed).toContain('RENEW');
       const accessText = renderCase('ACCESS', lang, buyerSnap, NOW)!;
       expect(evaluate({ language: lang, case_id: 'ACCESS', source: 'template', summary: '', reason: '', response: accessText }, buyerSnap, OPTS, NOW)).toEqual({
         blocked: false,
@@ -199,17 +205,24 @@ describe('perguntas simples nos 7 idiomas novos', () => {
       expect(evaluate({ language: lang, case_id: 'PAY', source: 'template', summary: '', reason: '', response: payText }, vulnSnap, OPTS, NOW).blocked).toBe(true);
     });
 
-    it(`${lang}: reembolso, cancelamento e ameaça legal vão direto para a equipe (operator)`, () => {
-      expect(triage(snap(m.refund, { panel: loaded(), t: { language: lang, subject: 'Help' } }), NOW).outcome).toBe('operator');
-      expect(triage(snap(m.cancel, { panel: loaded(), t: { language: lang, subject: 'Help' } }), NOW).outcome).toBe('operator');
+    it(`${lang}: reembolso de renovação → RBR + cancelLink; cancelamento ativo → cancel_link; ameaça legal → equipe`, () => {
+      expect(triage(snap(m.refund, { panel: loaded(), t: { language: lang, subject: 'Help' } }), NOW)).toMatchObject({
+        outcome: 'template',
+        allowed: ['RBR'],
+        cancelLink: 'send',
+      });
+      expect(triage(snap(m.cancel, { panel: loaded(), t: { language: lang, subject: 'Help' } }), NOW)).toMatchObject({
+        outcome: 'cancel_link',
+      });
       expect(triage(snap(m.legal, { t: { language: lang, subject: 'Help' } }), NOW).outcome).toBe('operator');
     });
 
-    it(`${lang}: casos complexos/financeiros retornam null em renderCase`, () => {
-      const s = snap('x', { panel: loaded(), t: { language: lang } });
-      const nonSimple: CaseId[] = CASE_IDS.filter((id) => id !== 'INFO' && !SIMPLE_CASES.includes(id));
-      for (const id of nonSimple) {
-        expect(renderCase(id, lang, s, NOW)).toBeNull();
+    it(`${lang}: todos os casos do catálogo (exceto INFO) renderizam texto válido`, () => {
+      const s = snap('x', { panel: loaded({ status: 'cancelled' }), t: { language: lang } });
+      expect(FULL_LANGS).toContain(lang);
+      for (const id of CASE_IDS) {
+        if (id === 'INFO') continue;
+        expect(renderCase(id, lang, s, NOW)).toBeTruthy();
       }
     });
 

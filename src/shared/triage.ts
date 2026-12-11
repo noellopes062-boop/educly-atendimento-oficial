@@ -27,17 +27,17 @@ import { DEFAULT_CUSTOMIZATION, type BotCustomization } from './variables';
  * Regra de ouro: na dúvida, operator.
  */
 
-/** Idiomas com fluxo completo (incluindo reembolso, retenção, cancelamento e conta). */
-export const FULL_LANGS = ['es', 'en', 'fr'] as const;
-export type FullLang = (typeof FULL_LANGS)[number];
-
-/** Todos os idiomas suportados (os 3 completos + 7 idiomas para perguntas simples). */
-export const LANGS = ['es', 'en', 'fr', 'hi', 'it', 'ja', 'pl', 'th', 'ko', 'de'] as const;
+/** Todos os 11 idiomas oficiais suportados com fluxo completo seguro (incluindo PT). */
+export const LANGS = ['es', 'en', 'fr', 'pt', 'hi', 'it', 'ja', 'pl', 'th', 'ko', 'de'] as const;
 export type Lang = (typeof LANGS)[number];
+
+/** Idiomas com fluxo completo (na Onda 2, todos os 11 idiomas oficiais). */
+export const FULL_LANGS = LANGS;
+export type FullLang = Lang;
 
 export const isFullLang = (lang: string): lang is FullLang => (FULL_LANGS as readonly string[]).includes(lang);
 
-/** Casos de perguntas simples e orientações gerais disponíveis em todos os 10 idiomas. */
+/** Casos de perguntas simples e orientações gerais disponíveis em todos os 11 idiomas. */
 export const SIMPLE_CASES: readonly CaseId[] = [
   'CPA',
   'ENC',
@@ -58,6 +58,7 @@ export const SIMPLE_CASES: readonly CaseId[] = [
   'N10',
   'REM',
   'NOPURCHASE',
+  'NO_INTEREST',
   'PAY',
   'VUL',
   'JOB',
@@ -180,12 +181,12 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
   const cancelTtlMs = Math.max(1, vars.cancelLinkDays) * DAY;
   const { ticket, panel } = s;
   const op = (reason: string) => done('operator', reason);
-  const applyDisabled = (res: TriageResult): TriageResult => {
-    if (!custom.disabledCases.length) return res;
+  const applyDisabled = (res: TriageResult, activeLang?: Lang): TriageResult => {
     if (res.outcome !== 'ai' && res.outcome !== 'template') return res;
-    const allowed = res.allowed.filter((id) => !custom.disabledCases.includes(id));
+    const hasStartLink = !activeLang || Boolean(vars.startLinks[activeLang]?.trim());
+    const allowed = res.allowed.filter((id) => !custom.disabledCases.includes(id) && (id !== 'PAY' || hasStartLink));
     if (allowed.length) return { ...res, allowed };
-    return op(`Caso(s) ${res.allowed.join(', ')} desativado(s) nas Opções: equipe`);
+    return op(`Caso(s) ${res.allowed.join(', ')} desativado(s) nas Opções ou sem link configurado: equipe`);
   };
 
   /* 1. A tela está pronta e o ticket é para responder? */
@@ -304,6 +305,7 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
     return applyDisabled(done('template', 'Mensagem vazia ou só saudação', ['CPA']));
   }
 
+  const activeLang = lang as Lang;
   const full = isFullLang(lang);
   if (!full && (refund || cancel || charge || notMe || cancelledBefore)) {
     return op('Pedido financeiro ou de cancelamento em idioma apenas com perguntas simples: equipe');
@@ -313,10 +315,10 @@ export function triage(s: ConversationSnapshot, now: Date = new Date(), customiz
     panel.state === 'not_found'
       ? triageNotFound(s, { pending, refund, cancel, charge, vulnerable })
       : triageAccount(s, { all, refund, cancel, charge, vulnerable, cancelledBefore, notMe, inRetention, full }, now, vars.guaranteeDays, cancelTtlMs);
-  if (full) return applyDisabled(res);
+  if (full) return applyDisabled(res, activeLang);
   if (res.outcome === 'ai' || res.outcome === 'template') {
     const allowed = res.allowed.filter((id) => SIMPLE_CASES.includes(id) || id === 'INFO');
-    return allowed.length ? applyDisabled({ ...res, allowed }) : op('Caso sem resposta simples aprovada neste idioma: equipe');
+    return allowed.length ? applyDisabled({ ...res, allowed }, activeLang) : op('Caso sem resposta simples aprovada neste idioma: equipe');
   }
   return res;
 }
@@ -375,10 +377,31 @@ function triageNotFound(
     return done('ignore', 'Diz que não tem interesse e não tem compra: finalizar sem responder');
   }
   if (claims && f.vulnerable) return done('operator', 'Cobrança/reembolso com cliente em situação vulnerável');
-  if (f.vulnerable) return done('ai', '', ['VUL', 'JOB', 'N10', 'HELP'], true);
-  if (claims) return done('ai', '', ['PC', 'NOPURCHASE', 'N10', 'PAY', 'INFO', 'REM', 'VUL']);
-  if (f.cancel) return done('ai', '', ['NOPURCHASE', 'REM', 'VUL', 'HELP']);
-  return done('ai', '', [...(first.length ? (['ABOUT'] as CaseId[]) : []), ...FAQ, 'HOW', 'METHODS', 'CONTACT', 'LANGS', 'PRICE', 'COUNTRY', 'INFO', 'PAY', 'N10', 'REM', 'NOPURCHASE', 'JOB', 'VUL', 'HELP', ...first]);
+  if (f.vulnerable) return done('ai', '', ['VUL', 'NO_INTEREST', 'JOB', 'N10', 'HELP'], true);
+  if (claims) return done('ai', '', ['PDE', 'PC', 'NOPURCHASE', 'N10', 'PAY', 'INFO', 'REM', 'VUL']);
+  if (f.cancel) return done('ai', '', ['PDE', 'NOPURCHASE', 'NO_INTEREST', 'REM', 'VUL', 'HELP']);
+  const asksAccess = has('accessIssue', f.pending) || has('techIssue', f.pending);
+  if (asksAccess) return done('ai', '', ['PDE', 'NOPURCHASE', 'REM', 'HOW', 'APP', 'PAY', 'HELP']);
+  return done('ai', '', [
+    ...(first.length ? (['ABOUT'] as CaseId[]) : []),
+    ...FAQ,
+    'HOW',
+    'METHODS',
+    'CONTACT',
+    'LANGS',
+    'PRICE',
+    'COUNTRY',
+    'INFO',
+    'PAY',
+    'N10',
+    'REM',
+    'NOPURCHASE',
+    'NO_INTEREST',
+    'JOB',
+    'VUL',
+    'HELP',
+    ...first,
+  ]);
 }
 
 /** Risco estrutural da conta: bloqueia qualquer resposta, seja qual for a mensagem. */
@@ -450,6 +473,20 @@ function triageAccount(
   if (f.refund) {
     if (f.vulnerable) return op('Reembolso com cliente em situação vulnerável');
     const hasAddons = facts.addonPayments.length > 0 || facts.unknownPayments.length > 0;
+    const ownsPremium = facts.addonPayments.some((p) => /premium|freelanc/i.test(p.product));
+    const ownsAiPackOrCombo = facts.addonPayments.some((p) => /ai ?pack|combo/i.test(p.product));
+    const asksOnlyPremium = /premium/i.test(f.all) && !/ai ?pack|combo|desaf|challenge|reto de|studio|estudio de|certificad/i.test(f.all);
+    if (
+      asksOnlyPremium &&
+      active &&
+      facts.withinGuarantee === true &&
+      !f.inRetention &&
+      ownsPremium &&
+      !ownsAiPackOrCombo &&
+      !facts.unknownPayments.length
+    ) {
+      return done('template', 'Reembolso de Premium dentro do prazo: oferta O_PREMIUM (manter Premium + AI Pack)', ['O_PREMIUM']);
+    }
     if (has('optionalNamed', f.all) || (hasAddons && has('optional', f.all))) return op('Reembolso de pacote avulso: decisão da equipe');
     if (pastDue) return op('Reembolso com pagamento em atraso: conferir');
     if (facts.withinGuarantee === null) return op('Sem a data da 1ª compra: não dá para saber se está no prazo');
@@ -476,12 +513,30 @@ function triageAccount(
 
   if (has('bonus', f.all) || has('bonus', s.ticket.subject)) return op('Fala de bônus ou presente: ver o que foi prometido e ativado');
   if (has('language', f.all)) return done('ai', '', ['LANG_PLATFORM', 'LANGS', 'ACCESS', 'HELP']);
-  if (pastDue) return f.full ? done('ai', '', ['PAST_DUE', 'VUL', 'JOB', 'HELP']) : op('Assinatura em atraso em idioma apenas com perguntas simples: equipe');
+  if (pastDue) return done('ai', '', ['PAST_DUE', 'VUL', 'JOB', 'HELP']);
   // Reclama ou pergunta de cobrança: só explicação da cobrança serve (nunca só o passo a passo de acesso).
-  if (has('charged', f.all)) return f.full ? done('ai', '', ['EXP', 'RENEW']) : op('Cobrança em idioma apenas com perguntas simples: equipe');
-  // Cancelada: pode não ter mais acesso; não mandar para dentro da plataforma.
-  if (facts.status === 'cancelled') return done('ai', '', ['EXP', 'RENEW', 'JOB', 'CONTACT', 'INVOICE', 'METHODS', 'HELP']);
-  return done('ai', '', ['EXP', 'RENEW', ...FAQ, 'HOW', 'METHODS', 'CONTACT', 'INVOICE', 'INFO', 'JOB', 'ACCESS', 'HELP']);
+  if (has('charged', f.all)) return done('ai', '', ['EXP', 'RENEW']);
+  // Cancelada: pode não ter mais acesso; explica conta inativa e não manda para dentro da plataforma.
+  if (facts.status === 'cancelled') return done('ai', '', ['INACTIVE_ACCOUNT', 'EXP', 'RENEW', 'JOB', 'CONTACT', 'INVOICE', 'METHODS', 'HELP']);
+  const sentResetCache = s.messages.some((m) => m.sender === 'agent' && agentSaid('resetCache', m.text));
+  if (has('techIssue', f.all)) {
+    return done('ai', '', [...(!sentResetCache ? (['RESET_CACHE'] as CaseId[]) : []), 'SCREENSHOT', 'ACCESS', 'HELP']);
+  }
+  return done('ai', '', [
+    'EXP',
+    'RENEW',
+    ...FAQ,
+    'HOW',
+    'METHODS',
+    'CONTACT',
+    'INVOICE',
+    'INFO',
+    'JOB',
+    'ACCESS',
+    ...(!sentResetCache ? (['RESET_CACHE'] as CaseId[]) : []),
+    'SCREENSHOT',
+    'HELP',
+  ]);
 }
 
 function recent(date: string, now: Date, guaranteeDays: number): boolean {

@@ -1,7 +1,30 @@
 import { EXTRA_ACCESS, EXTRA_HOW, extraFixedText, START_LINK, type ExtraLang } from './cases-multilang';
+import { PVENDAS_ALL, PVENDAS_EXTRA } from './cases-pvendas';
+import {
+  EXTRA_ACCOUNT_FIXED,
+  EXTRA_C3_UNTIL,
+  EXTRA_CANCEL_STATUS,
+  EXTRA_CANCEL_VS_REFUND,
+  EXTRA_CHALLENGE_LABEL,
+  EXTRA_EXP_INTRO,
+  EXTRA_EXP_OUTRO,
+  EXTRA_KIND_TEXT,
+  EXTRA_RBR_BODY,
+  EXTRA_RENEWAL_ACTIVE,
+  EXTRA_RENEWAL_CANCELLED,
+  EXTRA_RFP_BODY,
+  EXTRA_SUB_LABEL,
+  EXTRA_TERMS,
+  EXTRA_UVP,
+  PT_ACCESS,
+  PT_HOW,
+  PT_SIMPLE_FIXED,
+  WAVE2_ALL,
+  type SimpleFixedKey,
+} from './cases-wave2';
 import { computeFacts, paymentKind } from './facts';
 import { has } from './signals';
-import { isFullLang, type FullLang, type Lang } from './triage';
+import { type FullLang, type Lang } from './triage';
 import type { ConversationSnapshot, PanelPayment } from './types';
 import {
   allowedLinksFor,
@@ -23,8 +46,10 @@ import {
 
 export const CASE_IDS = [
   'CPA', // vazio / só saudação
+  'PDE', // pede os 5 dados + país para localizar a compra (/PDE)
   'PC', // diz que pagou/foi cobrado e não há compra com este e-mail
   'NOPURCHASE', // pede para cancelar (ou pergunta) sem ter comprado
+  'NO_INTEREST', // sem interesse / carrinho abandonado sem compra
   'REM', // "que pedido? não pedi nada"
   'N10', // "era grátis"
   'PAY', // quer pagar/começar ou pergunta como pagar
@@ -40,6 +65,9 @@ export const CASE_IDS = [
   'COUNTRY', // funciona no meu país
   'INFO', // outra dúvida sobre o produto (texto da IA, só com fatos; não existe com o Jev)
   'ACCESS', // comprou e não sabe entrar/começar
+  'RESET_CACHE', // erro técnico de acesso/carregamento: limpar cache + entrar (/resetcache)
+  'SCREENSHOT', // pedir print do problema na plataforma/aula (/pt)
+  'INACTIVE_ACCOUNT', // conta cancelada/inativa ao tentar acessar
   'EXP', // quer entender o que foi cobrado
   'RENEW', // pergunta se é mensal / se vai cobrar de novo
   'C3', // pede/pergunta cancelamento e já está cancelada
@@ -48,7 +76,9 @@ export const CASE_IDS = [
   'O1', // reembolso dentro dos 14 dias, só o básico: oferta grátis com Premium
   'O2', // dentro dos 14 dias, básico + Premium: oferta grátis com AI Pack
   'O3', // dentro dos 14 dias, básico + Premium + AI Pack (Combo): oferta grátis
-  'RS', // recusou a O1/O2/O3: reembolso de 60% mantendo o acesso
+  'O4', // dentro dos 14 dias, oferta completa grátis com Premium + AI Pack (/OS+Premium+AIPack)
+  'O_PREMIUM', // reembolso de Premium dentro do prazo: manter Premium e ganhar AI Pack (/ofertapremium)
+  'RS', // recusou a O1/O2/O3: oferta de 60% mantendo o acesso (equivale ao /OS do PVendas)
   'ENC', // ticket finalizado ou só agradecimento: encerramento
   'HOW', // como funciona a EDUCLY
   'METHODS', // formas de pagamento (EMT)
@@ -63,8 +93,10 @@ export type CaseId = (typeof CASE_IDS)[number];
 
 export const CASE_GUIDE: Record<CaseId, string> = {
   CPA: 'mensagem vazia ou só saudação.',
+  PDE: 'o cliente diz que comprou, foi cobrado, quer cancelar ou acessar sua conta, mas não há compra localizada neste e-mail: pede os 5 dados + país em uma única resposta (/PDE).',
   PC: 'o cliente AFIRMA que pagou ou que foi cobrado (dinheiro saiu) e a conta diz que não há compra com este e-mail. NÃO use se ele só pergunta o preço, diz que não tem dinheiro ou fala de um pagamento que ainda vai fazer.',
   NOPURCHASE: 'não comprou nada com este e-mail e pede para cancelar/parar, ou pergunta se tem cobrança ou pedido em aberto.',
+  NO_INTEREST: 'sem compra neste e-mail, responde a um lembrete ou carrinho abandonado dizendo que não tem interesse, que não quer comprar agora ou que desistiu, sem relatar cobrança.',
   REM: 'responde a um lembrete nosso dizendo que não pediu nada, perguntando "que pedido?", "o que é isto?", "por quê?". NÃO use para quem pergunta como seguir, continuar, entrar ou por que não consegue.',
   N10: 'reclama ou se surpreende por não ser grátis, sem perguntar outra coisa.',
   PAY: 'diz que QUER começar/inscrever-se/pagar agora, ou pergunta como ou onde pagar e quais as formas de pagamento. NÃO use para quem diz que não tem dinheiro, que vai pagar depois, ou que teve erro de pagamento.',
@@ -80,6 +112,9 @@ export const CASE_GUIDE: Record<CaseId, string> = {
   COUNTRY: 'pergunta se funciona no país dele ou de onde é.',
   INFO: 'outra pergunta clara sobre o produto que se responde por completo com os FATOS OFICIAIS (o que é, duração, idiomas, dispositivos, certificado, sem aulas ao vivo, funciona em qual país...).',
   ACCESS: 'comprou e pergunta como entrar/começar/onde estão as aulas, ou avisa que já pagou e espera o acesso. NÃO use se ele relata um erro específico, tela travada, e-mail errado ou conteúdo que não aparece.',
+  RESET_CACHE: 'comprou (conta ativa) e relata problema técnico de acesso, tela branca, erro ao carregar, login travado ou link que não abre: orienta limpar cache e entrar novamente (/resetcache).',
+  SCREENSHOT: 'comprou (conta ativa) e relata bug em aula, botão que não funciona ou problema visual na plataforma sem enviar print: pede captura de tela (/pt).',
+  INACTIVE_ACCOUNT: 'a assinatura já está cancelada/inativa e o cliente tenta acessar a plataforma ou pergunta por que perdeu o acesso.',
   EXP: 'comprou e quer saber o que foi cobrado, por que há mais de uma cobrança ou confirmar o pagamento. NÃO use se ele diz um valor ou data que não está na lista de pagamentos.',
   RENEW: 'comprou e pergunta se é mensal, se renova sozinho ou quando é a próxima cobrança.',
   C3: 'pede o cancelamento ou pergunta se já está cancelado, e a conta já está cancelada ou com cancelamento agendado. NÃO use se ele reclama de alguma cobrança.',
@@ -88,7 +123,9 @@ export const CASE_GUIDE: Record<CaseId, string> = {
   O1: 'pede reembolso dentro dos 14 dias e só tem o básico: oferta grátis (3 meses, Premium, certificados, e-book).',
   O2: 'pede reembolso dentro dos 14 dias e tem básico + Premium: oferta grátis (3 meses, AI Pack, certificados, e-book).',
   O3: 'pede reembolso dentro dos 14 dias e tem básico + Premium + AI Pack: oferta grátis (3 meses, certificados, e-book).',
-  RS: 'recusou a oferta grátis e continua querendo o reembolso: oferta de 60% mantendo o acesso. NÃO use se ele aceitou, perguntou algo sobre a oferta ou não ficou claro.',
+  O4: 'pede reembolso dentro dos 14 dias: oferta completa grátis (3 meses, Premium, AI Pack, certificados, e-book — /OS+Premium+AIPack).',
+  O_PREMIUM: 'pede reembolso do pacote Premium dentro do prazo e ainda não tem AI Pack: oferece manter o Premium e ativar o AI Pack gratuitamente (/ofertapremium).',
+  RS: 'recusou a oferta grátis e continua querendo o reembolso: oferta de 60% mantendo o acesso (equivale ao /OS do PVendas). NÃO use se ele aceitou, perguntou algo sobre a oferta ou não ficou claro.',
   ENC: 'ticket finalizado ou mensagem só de agradecimento/reação: encerramento cordial.',
   HOW: 'pergunta como funciona a EDUCLY, o que se aprende ou como é o curso.',
   METHODS: 'pergunta quais formas de pagamento aceitamos (cartão, Pix, Yape, PayPal...).',
@@ -103,8 +140,10 @@ export const CASE_GUIDE: Record<CaseId, string> = {
 /** O que cada caso quer dizer, para o Jev (ele decide melhor em inglês). */
 export const CASE_EN: Record<CaseId, string> = {
   CPA: 'the message is empty or only a greeting, with no request',
+  PDE: 'no purchase is found under this email, and the customer says they paid, were charged, subscribed, want to cancel an existing account, or cannot access a purchase they already made; we ask for their possible emails, full name, country, optional last 4 digits and receipt to locate the purchase',
   PC: 'the customer clearly says that money was already charged or paid (it left their account), and no purchase exists under this email; not when they only ask the price, say they have no money, or plan to pay later',
   NOPURCHASE: 'the customer, who bought nothing under this email, asks to cancel or stop, or asks whether anything is active or will be charged',
+  NO_INTEREST: 'the customer, who bought nothing under this email, replies to an abandoned-cart reminder saying they are not interested, changed their mind, or do not want to buy right now, without claiming any charge',
   REM: 'the customer does not understand an automatic reminder we sent: says they ordered nothing, or asks what this message is, which order, or why; not when they ask how to continue, how to enter, or why they cannot continue',
   N10: 'the customer complains or is surprised that it is not free, and asks nothing else',
   PAY: 'the customer says they want to start, enroll or pay now, or asks how or where to pay or which payment methods exist; not when they have no money, will pay later, or had a payment error',
@@ -120,6 +159,9 @@ export const CASE_EN: Record<CaseId, string> = {
   COUNTRY: 'the customer asks whether it works in their country',
   INFO: 'another clear question about the product',
   ACCESS: 'the customer bought and asks how to enter, log in, start or find the lessons, or says they paid and is waiting for access; not when they report a specific error, a wrong email, or content that does not appear',
+  RESET_CACHE: 'the customer has an active account and reports a technical loading/access error (white screen, page will not load, login loop, link will not open); we tell them to reset cache and sign in again',
+  SCREENSHOT: 'the customer has an active account and reports a bug in a lesson, missing button, or visual problem inside the platform without sending a screenshot; we ask for a screenshot of the issue',
+  INACTIVE_ACCOUNT: 'the customer subscription is already canceled/inactive and they try to log in or ask why they no longer have access to the platform',
   EXP: 'the customer bought and wants to know what they were charged for, why there is more than one charge, or to confirm the payment; not when they mention an amount or date, or ask for money back',
   RENEW: 'the customer bought and asks whether it is monthly, whether it renews, or when the next charge is',
   C3: 'the customer asks to cancel or whether it is already cancelled, and does not complain about any charge',
@@ -128,6 +170,8 @@ export const CASE_EN: Record<CaseId, string> = {
   O1: 'the customer asks for a refund within 14 days and we answer with the free retention offer',
   O2: 'the customer asks for a refund within 14 days and we answer with the free retention offer',
   O3: 'the customer asks for a refund within 14 days and we answer with the free retention offer',
+  O4: 'the customer asks for a refund within 14 days and we answer with the complete free retention offer',
+  O_PREMIUM: 'the customer asks for a refund of the Premium add-on within the guarantee period and we offer keeping Premium with AI Pack included',
   RS: 'the customer turns down or refuses the free offer (3 months, certificates, e-book) we proposed, or simply insists on the refund; NOT when they accept it, say yes, ask a question about it, or the answer is unclear',
   ENC: 'the customer only thanks or reacts, and we close kindly saying we are here if they need anything',
   HOW: 'the customer asks how EDUCLY works, what it teaches or what the course is like',
@@ -141,11 +185,29 @@ export const CASE_EN: Record<CaseId, string> = {
 };
 
 /** Casos que usam dados da conta. */
-export const ACCOUNT_CASES: readonly CaseId[] = ['ACCESS', 'EXP', 'RENEW', 'C3', 'PAST_DUE', 'RFP', 'RBR', 'O1', 'O2', 'O3', 'RS', 'INVOICE'];
+export const ACCOUNT_CASES: readonly CaseId[] = [
+  'ACCESS',
+  'RESET_CACHE',
+  'SCREENSHOT',
+  'INACTIVE_ACCOUNT',
+  'EXP',
+  'RENEW',
+  'C3',
+  'PAST_DUE',
+  'RFP',
+  'RBR',
+  'O1',
+  'O2',
+  'O3',
+  'O4',
+  'O_PREMIUM',
+  'RS',
+  'INVOICE',
+];
 /** Ofertas do fluxo de reembolso: as únicas respostas que podem falar de grátis, meses e 60%. */
-export const OFFER_CASES: readonly CaseId[] = ['O1', 'O2', 'O3', 'RS'];
+export const OFFER_CASES: readonly CaseId[] = ['O1', 'O2', 'O3', 'O4', 'O_PREMIUM', 'RS'];
 /** Casos de passo fixo (encerramento, pergunta, aviso, etapa do fluxo): revisão rápida. */
-export const QUICK_REVIEW_CASES: readonly CaseId[] = ['CPA', 'HELP', 'ENC', 'LINK_SENT', 'RFP', 'RBR', 'O1', 'O2', 'O3', 'RS'];
+export const QUICK_REVIEW_CASES: readonly CaseId[] = ['CPA', 'HELP', 'ENC', 'LINK_SENT', 'RFP', 'RBR', 'O1', 'O2', 'O3', 'O4', 'O_PREMIUM', 'RS'];
 /** Só INFO tem texto escrito pela IA. */
 export const FREE_TEXT_CASES: readonly CaseId[] = ['INFO'];
 
@@ -163,7 +225,9 @@ const join = (vars: BotVariables, lang: Lang, extra: Record<string, string> | un
   return [greeting, ...resolved].join('\n\n');
 };
 
-type Texts = Record<FullLang, string[]>;
+type CoreLang = 'es' | 'en' | 'fr';
+const isCoreLang = (lang: Lang): lang is CoreLang => lang === 'es' || lang === 'en' || lang === 'fr';
+type Texts = Record<CoreLang, string[]>;
 
 const FIXED: Partial<Record<CaseId, Texts>> = {
   CPA: {
@@ -542,10 +606,12 @@ const ACCESS: Record<Lang, string[]> = {
     "1. Ouvre {AUTH_URL}\n2. Saisis l'adresse e-mail de ton achat : {EMAIL}\n3. Si tu n'as pas de mot de passe, clique sur « Mot de passe oublié » et tu recevras un e-mail pour le créer (pense à vérifier les spams).\n4. Une fois connecté(e), les leçons sont dans l'ordre, pas à pas, et tu avances à ton rythme.",
     "Si la page ne se charge pas, ouvre {RESET_CACHE_URL} puis reconnecte-toi. Si cela ne fonctionne toujours pas, réponds-nous avec une capture d'écran.",
   ],
+  pt: PT_ACCESS,
   ...EXTRA_ACCESS,
 };
 
 const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DOT_DECIMAL_LANGS = new Set<Lang>(['en', 'ja', 'ko', 'th', 'hi']);
 
 export function formatDate(ptDate: string, lang: FullLang): string {
   if (lang !== 'en') return ptDate;
@@ -553,26 +619,31 @@ export function formatDate(ptDate: string, lang: FullLang): string {
   return m ? `${EN_MONTHS[Number(m[2]) - 1]} ${Number(m[1])}, ${m[3]}` : ptDate;
 }
 
-/** "13.90 USD" → "13,90 USD" (es/fr). */
+/** "13.90 USD" → "13,90 USD" nos idiomas europeus com vírgula decimal. */
 function money(p: PanelPayment, lang: FullLang): string {
-  return `${lang === 'en' ? p.amount : p.amount.replace('.', ',')} ${p.currency}`;
+  return `${DOT_DECIMAL_LANGS.has(lang) ? p.amount : p.amount.replace('.', ',')} ${p.currency}`;
 }
 
-const KIND_TEXT: Record<FullLang, { sub: string; addon: string }> = {
+const KIND_TEXT: Record<Lang, { sub: string; addon: string }> = {
   es: { sub: 'suscripción mensual', addon: 'pago único, no se renueva' },
   en: { sub: 'monthly subscription', addon: 'one-time payment, does not renew' },
   fr: { sub: 'abonnement mensuel', addon: 'paiement unique, sans renouvellement' },
+  ...EXTRA_KIND_TEXT,
 };
 
 /** Nome do produto como o cliente entende ("EduclyPremium.AddOn" → "EDUCLY Premium"). */
 export function productLabel(raw: string, lang: FullLang): string {
   const n = raw.trim();
-  if (paymentKind({ product: n }) === 'subscription') return { es: 'Suscripción EDUCLY', en: 'EDUCLY subscription', fr: 'Abonnement EDUCLY' }[lang];
+  if (paymentKind({ product: n }) === 'subscription') {
+    return ({ es: 'Suscripción EDUCLY', en: 'EDUCLY subscription', fr: 'Abonnement EDUCLY', ...EXTRA_SUB_LABEL } as Record<Lang, string>)[lang];
+  }
   if (/premium/i.test(n) && /pack/i.test(n)) return 'EDUCLY Premium + AI Pack';
   if (/combo/i.test(n)) return 'EDUCLY Combo';
   if (/premium|freelanc/i.test(n)) return 'EDUCLY Premium';
   if (/ai ?pack/i.test(n)) return 'EDUCLY AI Pack';
-  if (/3 ?day|3 ?dias|3 ?d[ií]as|three day/i.test(n)) return { es: 'Desafío de 3 Días', en: '3-Day Challenge', fr: 'Défi de 3 jours' }[lang];
+  if (/3 ?day|3 ?dias|3 ?d[ií]as|three day/i.test(n)) {
+    return ({ es: 'Desafío de 3 Días', en: '3-Day Challenge', fr: 'Défi de 3 jours', ...EXTRA_CHALLENGE_LABEL } as Record<Lang, string>)[lang];
+  }
   return n;
 }
 
@@ -592,6 +663,7 @@ function nextCharge(s: ConversationSnapshot): string | null {
 function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date, guaranteeDays: number = DEFAULT_VARS.guaranteeDays): string {
   const { status } = computeFacts(s.panel, now, guaranteeDays);
   if (status === 'cancelled' || status === 'scheduled') {
+    if (!isCoreLang(lang)) return EXTRA_RENEWAL_CANCELLED[lang];
     return {
       es: 'Tu suscripción ya figura como cancelada, así que no habrá nuevas renovaciones ni cobros.',
       en: 'Your subscription is already canceled, so there will be no further renewals or charges.',
@@ -600,6 +672,7 @@ function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date, gua
   }
   const next = nextCharge(s);
   const date = next ? formatDate(next, lang) : null;
+  if (!isCoreLang(lang)) return EXTRA_RENEWAL_ACTIVE[lang](date);
   return {
     es: `La suscripción es mensual y se renueva automáticamente hasta que se cancele.${date ? ` La próxima fecha de cobro que figura en tu cuenta es el ${date}.` : ''}`,
     en: `The subscription is monthly and renews automatically until you cancel it.${date ? ` The next billing date on your account is ${date}.` : ''}`,
@@ -610,15 +683,17 @@ function renewalSentence(s: ConversationSnapshot, lang: FullLang, now: Date, gua
 /** O que fazer com o link de cancelamento junto do texto: mandar pelo botão depois, ou avisar que já foi. */
 export type CancelLinkStep = 'send' | 'sent';
 
-const TERMS: Record<FullLang, string> = {
+const TERMS: Record<Lang, string> = {
   es: 'Puedes consultar nuestros términos aquí:\n{TERMS_LINKS}',
   en: 'You can review our terms here:\n{TERMS_LINKS}',
   fr: 'Tu peux consulter nos conditions ici :\n{TERMS_LINKS}',
+  ...EXTRA_TERMS,
 };
 
 /** Última frase sobre o cancelamento: link a caminho, link já enviado ou assinatura já cancelada. */
 function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date, link?: CancelLinkStep, guaranteeDays: number = DEFAULT_VARS.guaranteeDays): string | undefined {
   if (link === 'send') {
+    if (!isCoreLang(lang)) return EXTRA_CANCEL_STATUS[lang].send;
     return {
       es: 'Te enviamos el enlace de cancelación en un correo aparte para que puedas evitar las próximas renovaciones.',
       en: 'We are sending you the cancellation link in a separate email so you can stop future renewals.',
@@ -626,6 +701,7 @@ function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date
     }[lang];
   }
   if (link === 'sent') {
+    if (!isCoreLang(lang)) return EXTRA_CANCEL_STATUS[lang].sent;
     return {
       es: 'El enlace para cancelar tu suscripción ya fue enviado a tu correo; revisa tu bandeja de entrada y la carpeta de spam.',
       en: 'The link to cancel your subscription has already been sent to your email; please check your inbox and spam folder.',
@@ -634,6 +710,7 @@ function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date
   }
   const { status } = computeFacts(s.panel, now, guaranteeDays);
   if (status === 'cancelled' || status === 'scheduled') {
+    if (!isCoreLang(lang)) return EXTRA_CANCEL_STATUS[lang].cancelled;
     return {
       es: 'Tu suscripción ya figura como cancelada, así que no habrá nuevos cobros.',
       en: 'Your subscription is already cancelled, so there will be no new charges.',
@@ -643,17 +720,19 @@ function cancelStatusSentence(s: ConversationSnapshot, lang: FullLang, now: Date
   return undefined;
 }
 
-const CANCEL_VS_REFUND: Record<FullLang, string> = {
+const CANCEL_VS_REFUND: Record<Lang, string> = {
   es: 'Ten en cuenta que cancelar y reembolsar son procedimientos diferentes: cancelar tu suscripción evita las próximas renovaciones, pero no devuelve los montos ya cobrados.',
   en: 'Please note that cancelling and refunding are different procedures: cancelling your subscription stops future renewals, but it does not refund amounts already charged.',
   fr: "Note que l'annulation et le remboursement sont deux démarches différentes : annuler ton abonnement empêche les prochains renouvellements, mais ne rembourse pas les montants déjà prélevés.",
+  ...EXTRA_CANCEL_VS_REFUND,
 };
 
 /** Quem diz que não reconhece a cobrança: lembrar como funciona a assinatura (UVP), sem citar valores. */
-const UVP: Record<FullLang, string> = {
+const UVP: Record<Lang, string> = {
   es: '{BRAND} funciona con una suscripción mensual: las condiciones, el valor y la renovación automática cada {BILLING_CYCLE_DAYS} días se muestran en la página de pago y se aceptan antes del primer pago. Por eso, después del primer pago aparecen las renovaciones mensuales.',
   en: '{BRAND} works with a monthly subscription: the conditions, the price and the automatic renewal every {BILLING_CYCLE_DAYS} days are shown on the payment page and accepted before the first payment. That is why monthly renewals appear after the first payment.',
   fr: "{BRAND} fonctionne avec un abonnement mensuel : les conditions, le prix et le renouvellement automatique tous les {BILLING_CYCLE_DAYS} jours sont affichés sur la page de paiement et acceptés avant le premier paiement. C'est pourquoi des renouvellements mensuels apparaissent après le premier paiement.",
+  ...EXTRA_UVP,
 };
 
 const HOW: Record<Lang, { what: string; learn: string; buyer: string; lead: string }> = {
@@ -675,10 +754,11 @@ const HOW: Record<Lang, { what: string; learn: string; buyer: string; lead: stri
     buyer: "Pour commencer, connecte-toi sur {AUTH_URL} avec l'e-mail de ton achat, va dans les parcours d'apprentissage et suis les leçons dans l'ordre, à partir de la première. Si tu ne trouves pas les leçons, envoie-nous une capture d'écran et nous t'orienterons.",
     lead: "C'est un abonnement mensuel payant qui se renouvelle automatiquement. Le prix et les moyens de paiement s'affichent sur la page de paiement avant toute confirmation. Ce n'est pas un emploi ni une source de revenus.",
   },
+  pt: PT_HOW,
   ...EXTRA_HOW,
 };
 
-const RFP_BODY: Record<FullLang, string[]> = {
+const RFP_BODY: Record<Lang, string[]> = {
   es: [
     'Gracias por contactarnos. Entendemos tu solicitud y queremos ser totalmente transparentes contigo.',
     'Según los Términos y Condiciones aceptados en el momento de la compra, el reembolso puede solicitarse dentro de los {GUARANTEE_DAYS} días posteriores a la compra inicial. Como ese plazo ya ha pasado, lamentablemente no podemos realizar el reembolso.',
@@ -691,9 +771,10 @@ const RFP_BODY: Record<FullLang, string[]> = {
     'Merci de nous avoir contactés. Nous comprenons ta demande et voulons être totalement transparents avec toi.',
     "Selon les Conditions générales acceptées au moment de l'achat, le remboursement peut être demandé dans les {GUARANTEE_DAYS} jours suivant l'achat initial. Ce délai étant dépassé, nous ne pouvons malheureusement pas effectuer le remboursement.",
   ],
+  ...EXTRA_RFP_BODY,
 };
 
-const RBR_BODY: Record<FullLang, string[]> = {
+const RBR_BODY: Record<Lang, string[]> = {
   es: [
     'Gracias por contactarnos. Entendemos tu preocupación y queremos explicártelo con claridad.',
     '{BRAND} funciona con una suscripción mensual que se renueva automáticamente cada {BILLING_CYCLE_DAYS} días hasta que la canceles. Los {PATH_DAYS} días corresponden a la duración del programa de entrenamiento, no a la duración de la suscripción.',
@@ -712,18 +793,30 @@ const RBR_BODY: Record<FullLang, string[]> = {
     'Le dernier prélèvement sur ton compte correspond à ce renouvellement mensuel automatique. Les renouvellements correctement effectués ne sont pas éligibles à un remboursement.',
     "L'annulation et le remboursement sont deux démarches différentes : annuler empêche les prochains renouvellements, mais ne rembourse pas les montants déjà prélevés.",
   ],
+  ...EXTRA_RBR_BODY,
 };
+
+/** Resolve o texto fixo de um caso para qualquer um dos 11 idiomas oficiais. */
+function fixedText(id: CaseId, lang: Lang): string[] | undefined {
+  if (id in PVENDAS_ALL) return PVENDAS_ALL[id as keyof typeof PVENDAS_ALL][lang];
+  if (id in WAVE2_ALL) return WAVE2_ALL[id as keyof typeof WAVE2_ALL][lang];
+  if (isCoreLang(lang)) return FIXED[id]?.[lang];
+  const extraLang = lang as ExtraLang;
+  if (id in PVENDAS_EXTRA) return PVENDAS_EXTRA[id as keyof typeof PVENDAS_EXTRA][extraLang];
+  if (id in EXTRA_ACCOUNT_FIXED) return EXTRA_ACCOUNT_FIXED[id as keyof typeof EXTRA_ACCOUNT_FIXED][extraLang];
+  if (lang === 'pt') return (PT_SIMPLE_FIXED as Partial<Record<SimpleFixedKey, string[]>>)[id as SimpleFixedKey];
+  return extraFixedText(id, lang);
+}
 
 /** Texto padrão (corpo sem saudação, com placeholders {VAR}) para exibir no editor de Opções. */
 export function getDefaultTemplateBody(id: CaseId, lang: Lang): string | null {
-  const fixed = isFullLang(lang) ? FIXED[id]?.[lang] : extraFixedText(id, lang as ExtraLang);
+  const fixed = fixedText(id, lang);
   if (fixed) return fixed.join('\n\n');
   if (id === 'ACCESS') return ACCESS[lang].join('\n\n');
   if (id === 'HOW') {
     const h = HOW[lang];
     return [h.what, h.learn, h.lead].join('\n\n');
   }
-  if (!isFullLang(lang)) return null;
   if (id === 'RFP') return [...RFP_BODY[lang], CANCEL_VS_REFUND[lang], TERMS[lang]].join('\n\n');
   if (id === 'RBR') return [...RBR_BODY[lang], TERMS[lang]].join('\n\n');
   return null;
@@ -754,16 +847,20 @@ export function renderCase(
   const override = custom.templates[id]?.[lang]?.trim();
   const extra = s.ticket.email ? { EMAIL: s.ticket.email } : undefined;
 
-  const fixed = isFullLang(lang) ? FIXED[id]?.[lang] : extraFixedText(id, lang as ExtraLang);
+  if (id === 'PAY' && !vars.startLinks[lang]?.trim()) return null;
+
+  const fixed = fixedText(id, lang);
   if (fixed) {
     if (override) return join(vars, lang, extra, override);
-    if (id === 'C3' && isFullLang(lang) && s.panel.scheduledCancelUntil) {
+    if (id === 'C3' && s.panel.scheduledCancelUntil) {
       const until = formatDate(s.panel.scheduledCancelUntil, lang);
-      const accessSentence = {
-        es: `Mantendrás tu acceso a la plataforma hasta el ${until}.`,
-        en: `You will keep access to the platform until ${until}.`,
-        fr: `Tu conserveras l'accès à la plateforme jusqu'au ${until}.`,
-      }[lang];
+      const accessSentence = isCoreLang(lang)
+        ? {
+            es: `Mantendrás tu acceso a la plataforma hasta el ${until}.`,
+            en: `You will keep access to the platform until ${until}.`,
+            fr: `Tu conserveras l'accès à la plateforme jusqu'au ${until}.`,
+          }[lang]
+        : EXTRA_C3_UNTIL[lang](until);
       return join(vars, lang, extra, fixed[0], accessSentence, ...fixed.slice(1));
     }
     return join(vars, lang, extra, ...fixed);
@@ -781,22 +878,25 @@ export function renderCase(
     return join(vars, lang, extra, h.what, h.learn, bought && s.panel.accountEmail === s.ticket.email ? h.buyer : h.lead);
   }
 
-  if (!isFullLang(lang)) return null;
   const facts = computeFacts(s.panel, now, vars.guaranteeDays);
 
   if (id === 'EXP' || id === 'RENEW') {
     if (!s.panel.payments.length || s.panel.payments.some((p) => !p.amount || !p.currency)) return null;
     const list = chargeList(s.panel.payments, lang);
-    const intro = {
-      es: 'Revisamos tu cuenta. Estos son los pagos que aparecen en ella:',
-      en: 'We checked your account. These are the payments on it:',
-      fr: 'Nous avons vérifié ton compte. Voici les paiements qui y figurent :',
-    }[lang];
-    const outro = {
-      es: 'Si en tu extracto ves algún cobro que no está en esta lista, respóndenos con la fecha y el valor.',
-      en: 'If you see a charge on your statement that is not on this list, please reply with its date and amount.',
-      fr: 'Si tu vois sur ton relevé un prélèvement qui ne figure pas dans cette liste, réponds-nous avec la date et le montant.',
-    }[lang];
+    const intro = isCoreLang(lang)
+      ? {
+          es: 'Revisamos tu cuenta. Estos son los pagos que aparecen en ella:',
+          en: 'We checked your account. These are the payments on it:',
+          fr: 'Nous avons vérifié ton compte. Voici les paiements qui y figurent :',
+        }[lang]
+      : EXTRA_EXP_INTRO[lang];
+    const outro = isCoreLang(lang)
+      ? {
+          es: 'Si en tu extracto ves algún cobro que no está en esta lista, respóndenos con la fecha y el valor.',
+          en: 'If you see a charge on your statement that is not on this list, please reply with its date and amount.',
+          fr: 'Si tu vois sur ton relevé un prélèvement qui ne figure pas dans cette liste, réponds-nous avec la date et le montant.',
+        }[lang]
+      : EXTRA_EXP_OUTRO[lang];
     const doesNotRecognize = has('notMe', s.pendingText) || has('charged', s.pendingText);
     return id === 'EXP'
       ? join(vars, lang, extra, intro, list, doesNotRecognize && UVP[lang], renewalSentence(s, lang, now, vars.guaranteeDays), outro)

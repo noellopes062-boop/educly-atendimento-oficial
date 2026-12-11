@@ -27,6 +27,10 @@ describe('textos fixos', () => {
   );
   it.each(pairs)('%s em %s: idioma certo, sem despedida, sem marcador, só links permitidos', (id, l) => {
     const s = snap('x', { panel: account, t: { language: l } });
+    if (id === 'PAY' && l === 'pt') {
+      expect(renderCase(id, l, s, NOW)).toBeNull();
+      return;
+    }
     const text = renderCase(id, l, s, NOW) ?? '';
     expect(text.length).toBeGreaterThan(25);
     expect(text).not.toMatch(/\{|\}|undefined|\bnull\b|NaN|\[/);

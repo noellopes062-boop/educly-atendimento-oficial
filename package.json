@@ -1,6 +1,6 @@
 {
   "name": "educly-pvendas-assistente",
-  "version": "5.1.3",
+  "version": "5.1.4",
   "private": true,
   "type": "module",
   "description": "Extensão Chrome (MV3) de apoio ao atendimento EDUCLY no PVendas: leitura da tela real, textos aprovados, revisora e simulação.",

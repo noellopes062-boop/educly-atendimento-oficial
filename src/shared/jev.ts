@@ -33,7 +33,31 @@ export const JEV_LIMITS = {
 } as const;
 
 /** Na dúvida da revisora, estes textos não prejudicam: só esclarecem. */
-const INFO_ONLY: readonly CaseId[] = ['CPA', 'REM', 'N10', 'VUL', 'JOB', 'ABOUT', 'NOPURCHASE', 'APP', 'DURATION', 'CERT', 'LIVE', 'LANGS', 'PRICE', 'COUNTRY', 'HOW', 'METHODS', 'CONTACT', 'INVOICE', 'LANG_PLATFORM'];
+const INFO_ONLY: readonly CaseId[] = [
+  'CPA',
+  'REM',
+  'N10',
+  'VUL',
+  'JOB',
+  'ABOUT',
+  'NOPURCHASE',
+  'NO_INTEREST',
+  'APP',
+  'DURATION',
+  'CERT',
+  'LIVE',
+  'LANGS',
+  'PRICE',
+  'COUNTRY',
+  'HOW',
+  'METHODS',
+  'CONTACT',
+  'INVOICE',
+  'LANG_PLATFORM',
+  'RESET_CACHE',
+  'SCREENSHOT',
+  'INACTIVE_ACCOUNT',
+];
 const limitsOf = (id: string) => (INFO_ONLY.includes(id as CaseId) ? JEV_LIMITS.info : JEV_LIMITS.strict);
 
 export interface JevQuestion {
@@ -116,12 +140,24 @@ const LANGUAGES = {
 export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQuestion> {
   const options = allowed.filter((id) => !FREE_TEXT_CASES.includes(id));
   const allowsExp = options.includes('EXP');
-  const personYes = allowsExp
-    ? 'it is angry, threatens or accuses; insists on something already asked; says they cancelled, tried to cancel or asked to cancel before; reports that the platform, a lesson or a payment failed; gives an amount, a date, a receipt or another email address; or asks for a change in the account (merely saying they do not recognize or do not remember a charge does NOT require a person when EXP is offered)'
-    : 'it is angry, threatens or accuses; insists on something already asked; denies having bought, authorized or recognized a charge; says they cancelled, tried to cancel or asked to cancel before; reports that the platform, a lesson or a payment failed; gives an amount, a date, a receipt or another email address; or asks for a change in the account';
-  const personNo = allowsExp
-    ? 'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, asking what a charge is or saying they do not recognize a charge without threats or anger, a simple question about the product or about how to pay or enter, or a plain request to cancel, for a refund or for information'
-    : 'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, a simple question about the product or about how to pay or enter, or a plain request to cancel, for a refund or for information';
+  const allowsTech = options.includes('RESET_CACHE') || options.includes('SCREENSHOT');
+  const allowsPde = options.includes('PDE');
+  const personYesParts: string[] = [
+    'it is angry, threatens or accuses',
+    'insists on something already asked',
+    ...(!allowsExp && !allowsPde ? ['denies having bought, authorized or recognized a charge'] : []),
+    'says they cancelled, tried to cancel or asked to cancel before',
+    ...(!allowsTech ? ['reports that the platform, a lesson or a payment failed'] : ['reports that a payment failed']),
+    'gives an amount, a date, a receipt or another email address',
+    'or asks for a change in the account',
+  ];
+  const notes: string[] = [];
+  if (allowsExp) notes.push('merely saying they do not recognize or do not remember a charge does NOT require a person when EXP is offered');
+  if (allowsTech) notes.push('reporting a loading, cache, login or lesson screen issue does NOT require a person when RESET_CACHE or SCREENSHOT is offered');
+  if (allowsPde) notes.push('saying they bought or were charged under another email without threats or anger does NOT require a person when PDE is offered');
+  const personYes = `${personYesParts.join('; ')}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+  const personNo =
+    'anything else: short messages, greetings, having no money, finding it expensive, looking for a job, refusing, being surprised that it is not free, not understanding an automatic email, asking what a charge is or saying they do not recognize a charge without threats or anger, a simple question about the product or about how to pay or enter, a platform/loading/lesson issue when RESET_CACHE or SCREENSHOT is offered, or a plain request to cancel, for a refund or for information';
   return {
     case: {
       type: 'choice',
@@ -146,17 +182,35 @@ export function choiceQuestions(allowed: readonly CaseId[]): Record<string, JevQ
 
 export function reviewQuestions(caseId?: CaseId): Record<string, JevQuestion> {
   const isExp = caseId === 'EXP';
+  const isTech = caseId === 'RESET_CACHE' || caseId === 'SCREENSHOT';
+  const isPde = caseId === 'PDE';
+  const isInactive = caseId === 'INACTIVE_ACCOUNT';
+  const extraGuidance = [
+    isExp && 'For EXP, explaining the verified account payments and how the monthly subscription works is the approved reply when a customer asks about or does not recognize a charge.',
+    isTech && 'For RESET_CACHE or SCREENSHOT, guiding cache reset or asking for a screenshot is the approved first step when a customer reports a technical, loading, login or lesson issue.',
+    isPde && 'For PDE, asking for the purchase lookup details is the approved first step when no purchase is found under this email.',
+    isInactive && 'For INACTIVE_ACCOUNT, explaining that the subscription is canceled/inactive is the approved reply when an ex-subscriber asks about access.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const needsPerson = isExp
+    ? 'the customer threatens, accuses of fraud, reports a technical problem, or needs an action that only a person can do (merely not recognizing or asking about a charge is already handled by draft_reply)'
+    : isTech
+      ? 'the customer threatens, accuses of fraud, asks for a refund/cancellation, or needs a manual account action (the technical/loading/lesson issue is already handled by draft_reply)'
+      : isPde
+        ? 'the customer threatens, accuses of fraud, or already provided receipt/email details that a person must look up'
+        : isInactive
+          ? 'the customer threatens, accuses of fraud, asks for a refund, or needs a manual account action'
+          : 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do';
   return {
     verdict: {
       type: 'choice',
-      instructions: `${WHO} draft_reply is the standard reply that would be sent automatically, with nobody checking it. Judge only whether it is the right reply to customer_message (and customer_subject). Facts about the product and about the account in draft_reply are already verified. It is right for draft_reply to add general facts (that EDUCLY is a paid monthly course, that it is not a job or an income, that the email was an automatic reminder, that nothing was bought).${isExp ? ' For EXP, explaining the verified account payments and how the monthly subscription works is the approved reply when a customer asks about or does not recognize a charge.' : ''} Do not judge tone, length, greeting or signature.`,
+      instructions: `${WHO} draft_reply is the standard reply that would be sent automatically, with nobody checking it. Judge only whether it is the right reply to customer_message (and customer_subject). Facts about the product and about the account in draft_reply are already verified. It is right for draft_reply to add general facts (that EDUCLY is a paid monthly course, that it is not a job or an income, that the email was an automatic reminder, that nothing was bought).${extraGuidance ? ` ${extraGuidance}` : ''} Do not judge tone, length, greeting or signature.`,
       criteria: {
         ready: 'draft_reply responds to what the customer says or asks, leaves no request unanswered and cannot harm them',
         incomplete: 'draft_reply leaves something the customer asked without an answer',
         off_target: 'draft_reply responds to something the customer did not say or ask',
-        needs_person: isExp
-          ? 'the customer threatens, accuses of fraud, reports a technical problem, or needs an action that only a person can do (merely not recognizing or asking about a charge is already handled by draft_reply)'
-          : 'the customer complains, insists, threatens, denies a purchase or charge, reports a problem, or needs an action that only a person can do',
+        needs_person: needsPerson,
         no_reply: 'the message needs no reply (it only thanks, reacts, refuses or is advertising)',
       },
     },

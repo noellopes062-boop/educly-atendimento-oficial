@@ -17,7 +17,7 @@ for %%A in (%*) do (
 
 echo.
 echo ========================================================================
-echo   EDUCLY - Atendimento Oficial 5.1.3  ^|  Instalador Automatico (Windows)
+echo   EDUCLY - Atendimento Oficial 5.1.4  ^|  Instalador Automatico (Windows)
 echo ========================================================================
 echo.
 

@@ -1,13 +1,15 @@
 import type { CaseId } from './cases';
-import type { FullLang, Lang } from './triage';
+import type { ExtraLang } from './cases-pvendas';
+import type { Lang } from './triage';
 import { DEFAULT_VARS } from './variables';
 
-export type ExtraLang = Exclude<Lang, FullLang>;
+export type { ExtraLang };
+type SevenLang = Exclude<ExtraLang, 'pt'>;
 
 /** Links oficiais de inscrição por idioma (fonte central em variables.ts). */
 export const START_LINK: Record<Lang, string> = DEFAULT_VARS.startLinks;
 
-export const EXTRA_HI: Record<ExtraLang, string> = {
+export const EXTRA_HI: Record<SevenLang, string> = {
   hi: DEFAULT_VARS.greetings.hi,
   it: DEFAULT_VARS.greetings.it,
   ja: DEFAULT_VARS.greetings.ja,
@@ -44,7 +46,7 @@ type ExtraFixedCaseId =
  * Textos fixos de perguntas simples para os 7 idiomas adicionais (hi, it, ja, pl, th, ko, de).
  * Nenhum texto leva despedida nem nome: o PVendas assina com o atendente logado.
  */
-export const EXTRA_FIXED: Record<ExtraFixedCaseId, Record<ExtraLang, string[]>> = {
+export const EXTRA_FIXED: Record<ExtraFixedCaseId, Record<SevenLang, string[]>> = {
   CPA: {
     hi: ['{BRAND} से संपर्क करने के लिए धन्यवाद।', 'आज हम आपकी कैसे मदद कर सकते हैं? हमें बताएं कि आपको क्या चाहिए, हमें आपकी सहायता करने में खुशी होगी।'],
     it: ['Grazie per aver contattato {BRAND}.', 'Come possiamo aiutarti oggi? Raccontaci di cosa hai bisogno e saremo felici di guidarti.'],
@@ -593,7 +595,7 @@ export const EXTRA_FIXED: Record<ExtraFixedCaseId, Record<ExtraLang, string[]>> 
   },
 };
 
-export const EXTRA_ACCESS: Record<ExtraLang, string[]> = {
+export const EXTRA_ACCESS: Record<SevenLang, string[]> = {
   hi: [
     'फोन या कंप्यूटर के ब्राउज़र से प्रवेश करना बहुत आसान है (ऐप स्टोर में कोई ऐप नहीं है):',
     '1. {AUTH_URL} खोलें\n2. अपनी खरीदारी का ईमेल दर्ज करें: {EMAIL}\n3. यदि आपके पास पासवर्ड नहीं है, तो "Forgot my password" पर टैप करें और पासवर्ड बनाने के लिए आपको एक ईमेल मिलेगा (कृपया स्पैम फ़ोल्डर भी जाँचें)।\n4. अंदर आने के बाद, पाठ क्रम से और चरण-दर-चरण दिए गए हैं, जिन्हें आप अपनी गति से पूरा कर सकते हैं।',
@@ -631,7 +633,7 @@ export const EXTRA_ACCESS: Record<ExtraLang, string[]> = {
   ],
 };
 
-export const EXTRA_HOW: Record<ExtraLang, { what: string; learn: string; buyer: string; lead: string }> = {
+export const EXTRA_HOW: Record<SevenLang, { what: string; learn: string; buyer: string; lead: string }> = {
   hi: {
     what: '{BRAND} एक ऑनलाइन प्रोग्राम है जहाँ आप व्यावहारिक तरीके से, चरण-दर-चरण कृत्रिम बुद्धिमत्ता (AI) का उपयोग करना सीखते हैं, भले ही आपने इसे पहले कभी उपयोग न किया हो। मुख्य पाठ्यक्रम {PATH_DAYS} दिनों का है, जिसमें फोन या कंप्यूटर के ब्राउज़र में रोज़ाना लगभग {DAILY_MINUTES} मिनट के छोटे पाठ होते हैं।',
     learn: 'आप अपने व्यक्तिगत और पेशेवर जीवन दोनों में कंटेंट बनाने, टेक्स्ट लिखने, कार्यों को व्यवस्थित करने, इमेज बनाने, गतिविधियों को ऑटोमेट करने और नए टूल खोजने के लिए AI का उपयोग करना सीखते हैं। सब कुछ बहुत व्यावहारिक है और परिणाम आपकी मेहनत पर निर्भर करते हैं।',
@@ -676,6 +678,6 @@ export const EXTRA_HOW: Record<ExtraLang, { what: string; learn: string; buyer: 
   },
 };
 
-export function extraFixedText(id: CaseId, lang: ExtraLang): string[] | undefined {
-  return (EXTRA_FIXED as Partial<Record<CaseId, Record<ExtraLang, string[]>>>)[id]?.[lang];
+export function extraFixedText(id: CaseId, lang: SevenLang): string[] | undefined {
+  return (EXTRA_FIXED as Partial<Record<CaseId, Record<SevenLang, string[]>>>)[id]?.[lang];
 }
