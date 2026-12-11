@@ -8,7 +8,7 @@ export type StorageListener = (
 export interface ChromeMockHandle {
   store: Record<string, unknown>;
   storageListeners: StorageListener[];
-  onInstalledListeners: Array<() => unknown>;
+  onInstalledListeners: Array<(details?: { reason?: string }) => unknown>;
   onStartupListeners: Array<() => unknown>;
   onMessageListeners: Array<
     (
@@ -30,7 +30,7 @@ export interface ChromeMockHandle {
 export function installChromeMock(initial: Record<string, unknown> = {}): ChromeMockHandle {
   const store: Record<string, unknown> = structuredClone(initial);
   const storageListeners: StorageListener[] = [];
-  const onInstalledListeners: Array<() => unknown> = [];
+  const onInstalledListeners: Array<(details?: { reason?: string }) => unknown> = [];
   const onStartupListeners: Array<() => unknown> = [];
   const onMessageListeners: ChromeMockHandle['onMessageListeners'] = [];
 
@@ -101,7 +101,7 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
       sendMessage: sendMessageMock,
       openOptionsPage: openOptionsPageMock,
       onInstalled: {
-        addListener: vi.fn((fn: () => unknown) => {
+        addListener: vi.fn((fn: (details?: { reason?: string }) => unknown) => {
           onInstalledListeners.push(fn);
         }),
       },

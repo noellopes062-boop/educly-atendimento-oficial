@@ -50,6 +50,18 @@ describe('background', () => {
     expect(mock.store[KEYS.settings]).toMatchObject({ mode: 'manual_approval', status: 'activated' });
   });
 
+  it('primeira instalação sem chave abre Opções automaticamente; com chave já salva não abre', async () => {
+    delete mock.store[KEYS.settings];
+    delete mock.store[KEYS.version];
+    await mock.onInstalledListeners[0]!({ reason: 'install' });
+    expect(mock.openOptionsPageMock).toHaveBeenCalledTimes(1);
+
+    mock.openOptionsPageMock.mockClear();
+    mock.store[KEYS.settings] = { provider: 'jev', apiKeys: { openrouter: 'sk-or-test' } };
+    await mock.onInstalledListeners[0]!({ reason: 'install' });
+    expect(mock.openOptionsPageMock).not.toHaveBeenCalled();
+  });
+
   it('mostra TEST no Teste e ERR na falha de conexão', async () => {
     await chrome.storage.local.set({ [KEYS.settings]: { status: 'activated', mode: 'simulate' } });
     expect(mock.setBadgeTextMock).toHaveBeenLastCalledWith({ text: 'TEST' });

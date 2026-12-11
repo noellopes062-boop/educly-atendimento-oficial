@@ -26,7 +26,7 @@ async function syncBadge(): Promise<void> {
 }
 
 /** Vindo de uma versão anterior, a v5 começa DESLIGADA e no Atendimento Oficial (as chaves ficam). */
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
   const stored = await chrome.storage.local.get([KEYS.settings, KEYS.version]);
   if (stored[KEYS.version] !== SETTINGS_VERSION) {
     await chrome.storage.local.set({
@@ -36,6 +36,17 @@ chrome.runtime.onInstalled.addListener(async () => {
     await chrome.storage.local.remove([KEYS.processed, KEYS.leftMessages, KEYS.handledRows, KEYS.draft, KEYS.stats, KEYS.activity, KEYS.leftForHuman]);
   }
   await syncBadge();
+  // Na primeira instalação (sem chave salva), abre Opções direto para o usuário só colar a chave e salvar.
+  if (details?.reason === 'install') {
+    const config = providerConfig(await getSettings());
+    if (!config.apiKey) {
+      try {
+        chrome.runtime.openOptionsPage();
+      } catch {
+        // ambiente sem janela
+      }
+    }
+  }
 });
 
 chrome.runtime.onStartup.addListener(() => {
