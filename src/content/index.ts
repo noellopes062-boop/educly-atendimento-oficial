@@ -21,7 +21,7 @@ import { pendingOf, rowExcluded, triage } from '../shared/triage';
 import type { ActivityEntry, ConversationSnapshot, GenerateResponse, PendingDraft, Settings } from '../shared/types';
 import { sleep } from '../shared/utils';
 import { findComposer, insertReply, sendReplySafely } from './composer';
-import { installClock } from './clock';
+import { installClock, startClockInterval, withBackgroundKeepAlive } from './clock';
 import { mountOverlay } from './overlay';
 import { sendCancelLink } from './panel';
 import { listPendingRows, loadMoreRows, waitForTicket, type RowInfo } from './queue';
@@ -67,14 +67,27 @@ async function cancelLinkAfterReply(email: string, ttlDays?: number): Promise<st
 const sameScreen = (key: string) => (): boolean => identityOf(readScreen()) === key;
 
 async function generate(snapshot: ConversationSnapshot): Promise<GenerateResponse> {
-  const response = (await chrome.runtime.sendMessage({ type: 'GENERATE', snapshot })) as GenerateResponse | undefined;
-  return response ?? { ok: false, error: 'O background não respondeu.' };
+  try {
+    const response = await withBackgroundKeepAlive(
+      () => chrome.runtime.sendMessage({ type: 'GENERATE', snapshot }) as Promise<GenerateResponse | undefined>,
+    );
+    return response ?? { ok: false, error: 'O background não respondeu.' };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error ?? '');
+    if (/context invalidated/i.test(detail)) {
+      return { ok: false, error: 'A extensão foi atualizada ou recarregada: recarregue a aba do PVendas (F5).' };
+    }
+    return {
+      ok: false,
+      error: detail ? `Falha de comunicação com o motor da extensão: ${detail}` : 'Falha de comunicação com o motor da extensão.',
+    };
+  }
 }
 
-/** Chave/endpoint errado: não adianta insistir. */
+/** Chave/endpoint errado ou extensão recarregada na aba: não adianta insistir. */
 function isFatalAiError(res: Extract<GenerateResponse, { ok: false }>): boolean {
   if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 404) return true;
-  return /não configurada|chave.*inv[aá]lida|unauthorized|forbidden/i.test(res.error);
+  return /não configurada|chave.*inv[aá]lida|unauthorized|forbidden|context invalidated|extensão foi atualizada/i.test(res.error);
 }
 
 /* =====================================================================
@@ -119,13 +132,13 @@ type Outcome = 'sent' | 'done' | 'retry' | 'stop' | 'ai_error' | 'ai_fatal';
 
 /** Mantém a trava viva enquanto a tela carrega e a IA responde (senão outra aba assumia no meio). */
 async function processRow(row: RowInfo): Promise<Outcome> {
-  const heartbeat = window.setInterval(() => {
+  const stopHeartbeat = startClockInterval(() => {
     void holdLock();
   }, LOCK_HEARTBEAT_MS);
   try {
     return await processRowLocked(row);
   } finally {
-    window.clearInterval(heartbeat);
+    stopHeartbeat();
   }
 }
 
@@ -252,7 +265,8 @@ async function queueLoop(): Promise<void> {
       }
 
       // Pausa na hora com chave/endpoint errado, ou depois de 3 falhas seguidas da IA.
-      if (outcome === 'ai_error' || outcome === 'ai_fatal') {
+      const wasAiError = outcome === 'ai_error' || outcome === 'ai_fatal';
+      if (wasAiError) {
         aiErrors++;
         if (outcome === 'ai_fatal' || aiErrors >= MAX_AI_ERRORS_IN_A_ROW) {
           await patchSettings({ status: 'connection_error' });
@@ -274,7 +288,15 @@ async function queueLoop(): Promise<void> {
           retries.delete(next.key);
           await markRowHandled(next.key);
           await bumpStats('left');
-          await logActivity({ at: Date.now(), client: next.name, subject: next.subject, action: 'left', detail: 'Não deu para ler o ticket inteiro (conversa ou cartão não carregou)' });
+          await logActivity({
+            at: Date.now(),
+            client: next.name,
+            subject: next.subject,
+            action: 'left',
+            detail: wasAiError
+              ? 'Falha repetida ao consultar a IA (ficou para a equipe)'
+              : 'Não deu para ler o ticket inteiro (conversa ou cartão não carregou)',
+          });
         }
       }
       if (!(await idle(BETWEEN_TICKETS_MS))) break;
@@ -408,7 +430,15 @@ function main(): void {
   observer.observe(document.body, { childList: true, subtree: true });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[KEYS.settings]) schedule();
+    if (area !== 'local' || !changes[KEYS.settings]) return;
+    const next = changes[KEYS.settings].newValue as Partial<Settings> | undefined;
+    // Ao ativar o modo fila vindo de outra aba, inicia na hora sem depender do setTimeout freado em aba oculta.
+    if (next?.status === 'activated' && next.mode !== 'manual_approval') {
+      window.clearTimeout(timer);
+      void queueLoop();
+      return;
+    }
+    schedule();
   });
 
   window.addEventListener('pagehide', () => {

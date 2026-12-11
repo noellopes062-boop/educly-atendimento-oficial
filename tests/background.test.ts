@@ -106,4 +106,43 @@ describe('background', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({ answers: { q: ans('yes') } }), { status: 200 }));
     expect(await send({ type: 'TEST_KEY', provider: 'jev', apiKey: 'sk-or', model: '', baseUrl: '' })).toEqual({ ok: true });
   });
+
+  it('protege a aba do PVendas contra Economia de Memória enquanto ativo e responde ping/timers no relógio', async () => {
+    const messageListeners: Array<(msg: unknown) => void> = [];
+    const disconnectListeners: Array<() => void> = [];
+    const postMessage = vi.fn();
+    const fakePort = {
+      name: 'educly-clock',
+      sender: { id: 'ext-test-id', tab: { id: 42 } },
+      onMessage: { addListener: (fn: (msg: unknown) => void) => messageListeners.push(fn) },
+      onDisconnect: { addListener: (fn: () => void) => disconnectListeners.push(fn) },
+      postMessage,
+    };
+
+    mock.onConnectListeners[0]!(fakePort);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mock.tabsUpdateMock).toHaveBeenCalledWith(42, { autoDiscardable: false });
+
+    // Ping de keep-alive responde pong na hora
+    messageListeners[0]!({ ping: true });
+    expect(postMessage).toHaveBeenCalledWith({ pong: true });
+
+    // Timer do relógio dispara e cancela se desconectar antes
+    messageListeners[0]!({ id: 7, ms: 20 });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(postMessage).toHaveBeenCalledWith({ id: 7 });
+
+    postMessage.mockClear();
+    messageListeners[0]!({ id: 8, ms: 50 });
+    disconnectListeners[0]!();
+    await new Promise((r) => setTimeout(r, 70));
+    expect(postMessage).not.toHaveBeenCalledWith({ id: 8 });
+
+    // Ao pausar, devolve autoDiscardable: true para abas do PVendas encontradas
+    mock.tabsUpdateMock.mockClear();
+    mock.tabsQueryMock.mockResolvedValueOnce([{ id: 42 }]);
+    await chrome.storage.local.set({ [KEYS.settings]: { status: 'paused', mode: 'auto_queue' } });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(mock.tabsUpdateMock).toHaveBeenCalledWith(42, { autoDiscardable: true });
+  });
 });

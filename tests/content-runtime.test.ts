@@ -140,4 +140,30 @@ describe('content script', () => {
     expect(document.querySelector<HTMLTextAreaElement>('.m-compor-campo textarea')!.value).toBe('rascunho da colega');
     expect(sends).toBe(0);
   }, 20_000);
+
+  it('queda momentânea do Service Worker no meio da IA: tenta de novo sem queimar o ticket nem pausar', async () => {
+    await start({ mode: 'auto_queue' }, OK);
+    let calls = 0;
+    mock.sendMessageMock.mockImplementation(async () => {
+      calls++;
+      if (calls === 1) throw new Error('The message port closed before a response was received.');
+      return OK as never;
+    });
+    await settle(() => activity().some((a) => a.action === 'sent'), 14_000);
+    expect(calls).toBe(2);
+    expect(status()).toBe('activated');
+    expect(sends).toBe(1);
+  }, 25_000);
+
+  it('ativar pelo storage (vindo de outra aba): inicia a fila imediatamente sem esperar debounce', async () => {
+    await start({ mode: 'simulate', status: 'deactivated' }, OK);
+    const startedAt = Date.now();
+    await chrome.storage.local.set({
+      [KEYS.settings]: { ...(mock.store[KEYS.settings] as Settings), status: 'activated', mode: 'simulate' },
+    });
+    await settle(() => activity().length > 0, 8000);
+    expect(activity()[0]).toMatchObject({ action: 'would_send', client: 'Ana Prueba' });
+    // Se tivesse aguardado debounce longo ou throttling, não teria lido e gravado tão rápido
+    expect(Date.now() - startedAt).toBeLessThan(4000);
+  }, 20_000);
 });

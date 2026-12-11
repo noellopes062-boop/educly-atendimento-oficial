@@ -10,6 +10,7 @@ export interface ChromeMockHandle {
   storageListeners: StorageListener[];
   onInstalledListeners: Array<(details?: { reason?: string }) => unknown>;
   onStartupListeners: Array<() => unknown>;
+  onConnectListeners: Array<(port: unknown) => unknown>;
   onMessageListeners: Array<
     (
       message: unknown,
@@ -23,6 +24,8 @@ export interface ChromeMockHandle {
   setBadgeBackgroundColorMock: ReturnType<typeof vi.fn>;
   permissionsContainsMock: ReturnType<typeof vi.fn>;
   permissionsRequestMock: ReturnType<typeof vi.fn>;
+  tabsUpdateMock: ReturnType<typeof vi.fn>;
+  tabsQueryMock: ReturnType<typeof vi.fn>;
   emitStorageChange(changes: Record<string, chrome.storage.StorageChange>): void;
 }
 
@@ -32,6 +35,7 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
   const storageListeners: StorageListener[] = [];
   const onInstalledListeners: Array<(details?: { reason?: string }) => unknown> = [];
   const onStartupListeners: Array<() => unknown> = [];
+  const onConnectListeners: Array<(port: unknown) => unknown> = [];
   const onMessageListeners: ChromeMockHandle['onMessageListeners'] = [];
 
   const emitStorageChange = (changes: Record<string, chrome.storage.StorageChange>) => {
@@ -44,6 +48,8 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
   const setBadgeBackgroundColorMock = vi.fn(async () => undefined);
   const permissionsContainsMock = vi.fn(async () => false);
   const permissionsRequestMock = vi.fn(async () => true);
+  const tabsUpdateMock = vi.fn(async () => ({}));
+  const tabsQueryMock = vi.fn(async () => [] as Array<{ id?: number }>);
 
   const chromeObj = {
     storage: {
@@ -105,7 +111,11 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
           onInstalledListeners.push(fn);
         }),
       },
-      onConnect: { addListener: vi.fn() },
+      onConnect: {
+        addListener: vi.fn((fn: (port: unknown) => unknown) => {
+          onConnectListeners.push(fn);
+        }),
+      },
       onStartup: {
         addListener: vi.fn((fn: () => unknown) => {
           onStartupListeners.push(fn);
@@ -125,6 +135,10 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
       contains: permissionsContainsMock,
       request: permissionsRequestMock,
     },
+    tabs: {
+      update: tabsUpdateMock,
+      query: tabsQueryMock,
+    },
   };
 
   vi.stubGlobal('chrome', chromeObj);
@@ -134,6 +148,7 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
     storageListeners,
     onInstalledListeners,
     onStartupListeners,
+    onConnectListeners,
     onMessageListeners,
     sendMessageMock,
     openOptionsPageMock,
@@ -141,6 +156,8 @@ export function installChromeMock(initial: Record<string, unknown> = {}): Chrome
     setBadgeBackgroundColorMock,
     permissionsContainsMock,
     permissionsRequestMock,
+    tabsUpdateMock,
+    tabsQueryMock,
     emitStorageChange,
   };
 }

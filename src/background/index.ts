@@ -3,12 +3,42 @@ import { answer, LlmError, PROVIDER_LABEL, testConnection } from '../shared/llm'
 import { KEYS, SETTINGS_VERSION, getSettings, migrateToV5, providerConfig } from '../shared/storage';
 import type { BackgroundRequest, BotStatus, GenerateResponse, Settings, SimpleResponse } from '../shared/types';
 
+const PVENDAS_URL_PATTERN = 'https://*.contraestatisticallc.com/*';
+const tabPorts = new Map<number, Set<chrome.runtime.Port>>();
+
 const BADGES: Record<BotStatus, { text: string; color: string }> = {
   activated: { text: 'ON', color: '#16a34a' },
   paused: { text: 'II', color: '#ca8a04' },
   deactivated: { text: '', color: '#6b7280' },
   connection_error: { text: 'ERR', color: '#dc2626' },
 };
+
+/** Impede que a Economia de Memória do Chrome descarte/congele a aba do PVendas enquanto o robô está ativo. */
+async function setTabDiscardProtection(tabId: number, protect: boolean): Promise<void> {
+  if (typeof chrome.tabs?.update !== 'function') return;
+  try {
+    await chrome.tabs.update(tabId, { autoDiscardable: !protect });
+  } catch {
+    // aba fechada ou ambiente sem suporte
+  }
+}
+
+async function syncTabsDiscardProtection(status?: BotStatus): Promise<void> {
+  if (typeof chrome.tabs?.update !== 'function') return;
+  const active = (status ?? (await getSettings()).status) === 'activated';
+  const ids = new Set<number>(tabPorts.keys());
+  if (typeof chrome.tabs?.query === 'function') {
+    try {
+      const tabs = await chrome.tabs.query({ url: PVENDAS_URL_PATTERN });
+      for (const tab of tabs) {
+        if (typeof tab.id === 'number') ids.add(tab.id);
+      }
+    } catch {
+      // sem consulta de abas: usa só as abas conectadas na porta
+    }
+  }
+  await Promise.all(Array.from(ids).map((tabId) => setTabDiscardProtection(tabId, active)));
+}
 
 async function updateBadge(status: BotStatus, mode: Settings['mode']): Promise<void> {
   const badge = BADGES[status] ?? BADGES.deactivated;
@@ -20,6 +50,7 @@ async function syncBadge(): Promise<void> {
   try {
     const s = await getSettings();
     await updateBadge(s.status, s.mode);
+    await syncTabsDiscardProtection(s.status);
   } catch (error) {
     console.error('[EDUCLY] Falha ao atualizar o badge', error);
   }
@@ -56,7 +87,10 @@ chrome.runtime.onStartup.addListener(() => {
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !changes[KEYS.settings]) return;
   const next = changes[KEYS.settings].newValue as Settings | undefined;
-  if (next) void updateBadge(next.status, next.mode);
+  if (next) {
+    void updateBadge(next.status, next.mode);
+    void syncTabsDiscardProtection(next.status);
+  }
 });
 
 async function handleGenerate(request: Extract<BackgroundRequest, { type: 'GENERATE' }>): Promise<GenerateResponse> {
@@ -79,16 +113,51 @@ async function handleGenerate(request: Extract<BackgroundRequest, { type: 'GENER
 /** Relógio da fila (content/clock.ts): o service worker não é segurado quando a aba do PVendas está escondida. */
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== CLOCK_PORT || port.sender?.id !== chrome.runtime.id) return;
-  port.onMessage.addListener((message: { id?: unknown; ms?: unknown }) => {
+  const tabId = port.sender?.tab?.id;
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+
+  if (typeof tabId === 'number') {
+    let ports = tabPorts.get(tabId);
+    if (!ports) {
+      ports = new Set();
+      tabPorts.set(tabId, ports);
+    }
+    ports.add(port);
+    void getSettings().then((s) => {
+      if (s.status === 'activated') void setTabDiscardProtection(tabId, true);
+    });
+  }
+
+  port.onDisconnect.addListener(() => {
+    for (const t of timers) clearTimeout(t);
+    timers.clear();
+    if (typeof tabId === 'number') {
+      const ports = tabPorts.get(tabId);
+      ports?.delete(port);
+      if (ports && ports.size === 0) tabPorts.delete(tabId);
+    }
+  });
+
+  port.onMessage.addListener((message: { id?: unknown; ms?: unknown; ping?: unknown }) => {
+    if (message?.ping) {
+      try {
+        port.postMessage({ pong: true });
+      } catch {
+        // porta fechada
+      }
+      return;
+    }
     if (typeof message?.id !== 'number') return;
     const ms = Math.max(0, Math.min(Number(message.ms) || 0, 60_000));
-    setTimeout(() => {
+    const t = setTimeout(() => {
+      timers.delete(t);
       try {
         port.postMessage({ id: message.id });
       } catch {
         // a aba fechou: nada a fazer
       }
     }, ms);
+    timers.add(t);
   });
 });
 
